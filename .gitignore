@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.py[cod]
+models/
+tinyasr/
+*.tzf
+*.tzf.gz
+*.onnx
+*.onnx.gz
+*.dll
+*.so
+*.dylib
