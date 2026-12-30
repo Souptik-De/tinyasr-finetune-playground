@@ -7,6 +7,8 @@ tinyasr/
 *.tzf.gz
 *.onnx
 *.onnx.gz
+*.bin
+*.tpar
 *.dll
 *.so
 *.dylib

@@ -1,6 +1,6 @@
-# Telegram TinyASR — Local Bengali Playground
+# Telegram TinyASR — Local Speaker Dashboard
 
-A local [Gradio](https://www.gradio.app/) playground for [Telegram's TinyASR](https://github.com/dkaraush/tinyasr) (quantized INT4 Zipformer ASR), built from source with a native `tinyasr.dll` and the **Bengali (`bn`)** model (`models/bn.tzf`).
+A local [Gradio](https://www.gradio.app/) speaker dashboard for [Telegram's TinyASR](https://github.com/dkaraush/tinyasr) (quantized INT4 Zipformer ASR), built from source with a native `tinyasr.dll` for **English (`en`)**, **Hindi (`hi`)**, and **Bengali (`bn`)**.
 
 ## Run Locally
 
@@ -9,7 +9,26 @@ A local [Gradio](https://www.gradio.app/) playground for [Telegram's TinyASR](ht
 python app.py
 ```
 
-Open **<http://127.0.0.1:7860>**, allow microphone access (or upload an audio file), and speak Bengali. Everything runs offline on CPU with zero cloud uploads.
+Open **<http://127.0.0.1:7860>**, allow microphone access (or upload an audio file), and speak in Bengali, Hindi, or English. Everything runs offline on CPU with zero cloud uploads.
+
+## Installed Models (`models/`)
+
+| Purpose | File |
+|---|---|
+| Bengali ASR (`bn`) | `bn.tzf` |
+| Hindi ASR (`hi`) | `hi-mr-ur.tzf` |
+| English ASR (`en`) | `en-es-it-pt.tzf` |
+| Auto language detection (`bn` / `hi` / `en`) | `tinylid.bin` |
+| Auto paragraphs & line breaks | `tinypar.tpar` |
+| Voice activity detection | `silero_vad.onnx` |
+
+## Dashboard Controls
+
+- **Language:** `Auto-detect (bn / hi / en)` using `tinylid.bin`, or manually force `bn`, `hi`, or `en`.
+- **Beam width:** `1` (greedy, fastest) to `8` (`4` is default).
+- **CPU threads:** Controls `tinyasr_set_threads` (`4` default).
+- **Auto paragraphs:** Toggles `tinypar.tpar` paragraph/line-break formatting.
+- **Context biasing + strength:** Optional names/terms to boost during recognition, with tunable score (`1.5` default).
 
 ## Rebuilding from Scratch
 
@@ -21,7 +40,7 @@ Open **<http://127.0.0.1:7860>**, allow microphone access (or upload an audio fi
    git sparse-checkout set src include
    git checkout
    ```
-2. In `tinyasr/Cargo.toml`, add `"cdylib"` to `[lib] crate-type` so Rust builds a shared library (`tinyasr.dll` / `libtinyasr.so` / `libtinyasr.dylib`):
+2. In `tinyasr/Cargo.toml`, add `"cdylib"` to `[lib] crate-type`:
    ```toml
    [lib]
    crate-type = ["rlib", "staticlib", "cdylib"]
@@ -31,7 +50,7 @@ Open **<http://127.0.0.1:7860>**, allow microphone access (or upload an audio fi
    cargo build --release --features c-api
    Copy-Item target\release\tinyasr.dll ..\tinyasr.dll
    ```
-4. Download and decompress `models/bn.tzf.gz` and `models/silero_vad.onnx.gz` from `dkaraush/tinyasr` into `models/bn.tzf` and `models/silero_vad.onnx`.
+4. Download and decompress the `.gz` model files listed above from `dkaraush/tinyasr/models/` into `./models/`.
 5. Create a venv and install Python dependencies:
    ```powershell
    python -m venv .venv
@@ -41,15 +60,9 @@ Open **<http://127.0.0.1:7860>**, allow microphone access (or upload an audio fi
 
 Model files, the upstream checkout, and compiled native binaries are ignored by Git.
 
-## Controls
-
-- **Language code:** `bn` (default for `bn.tzf`; or any code supported by a swapped `.tzf` model).
-- **Beam width:** `1` (greedy, fastest) to `8` (`4` is default).
-- **Context biasing:** Optional comma/space-separated names or terms to boost during recognition.
-
 ## References
 
 - [TinyASR GitHub repository](https://github.com/dkaraush/tinyasr)
 - [Telegram model collection on Hugging Face](https://huggingface.co/TelegramMessenger/TinyASR)
 - [C API header](https://github.com/dkaraush/tinyasr/blob/main/include/tinyasr.h)
-- [Official browser demo (WASM)](https://dkaraush.github.io/tinyasr/web/)
+- [Language ID header](https://github.com/dkaraush/tinyasr/blob/main/include/tinylid.h)
