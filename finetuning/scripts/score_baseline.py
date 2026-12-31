@@ -47,9 +47,18 @@ def normalize(text: str) -> str:
 
 
 def romanize_unknowns(words, track, provider, model_arg):
-    """LLM-romanize unknown native words; returns {native: converted}."""
+    """Romanize unknown native words (LLM by default; offline rule fallback
+    with provider='rule'). Returns {native: converted}."""
     if not words:
         return {}
+    if provider == "rule":
+        from transliterate_bn import romanize_word
+        out = {}
+        for w in words:
+            c = normalize_punct(romanize_word(w).strip(), track)
+            if entry_ok(c, track):
+                out[w] = c
+        return out
     api_key, base_url, model = provider_setup(provider, model_arg)
     if model_arg is None and provider == "groq":
         model = os.environ.get("GROQ_MODEL_UNKNOWN", "qwen/qwen3.8-27b")
@@ -95,7 +104,8 @@ def main():
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--llm-unknown", action=argparse.BooleanOptionalAction, default=True,
                    help="Also LLM-romanize words missing from the lexicon (fair baseline)")
-    p.add_argument("--unknown-provider", choices=["groq", "grok", "mock"], default="groq")
+    p.add_argument("--unknown-provider", choices=["groq", "grok", "mock", "rule"], default="groq",
+                   help="rule = offline transliterate_bn.py fallback (quota-exhaustion path)")
     p.add_argument("--unknown-model", default=None,
                    help="Default qwen/qwen3.8-27b (fast; unknown-word helper)")
     a = p.parse_args()

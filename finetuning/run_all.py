@@ -86,7 +86,7 @@ class Pipeline:
         return metrics
 
     def require_key(self, what):
-        if self.a.provider == "mock":
+        if self.a.provider in ("mock", "rule"):
             return
         have = bool(os.environ.get("GROQ_API_KEY") or os.environ.get("XAI_API_KEY")
                     or os.environ.get("GROK_API_KEY"))
@@ -144,11 +144,21 @@ class Pipeline:
         return {"lexicon": str(self.lexicon), "entries": n}
 
     def do_review(self):
+        if self.a.skip_review or self.a.provider == "rule":
+            shutil.copy(self.lexicon, self.lexicon_reviewed)
+            why = "--skip-review" if self.a.skip_review else "--provider rule (offline)"
+            print(f"review SKIPPED ({why}): using creator lexicon as-is")
+            return {"lexicon_reviewed": str(self.lexicon_reviewed), "skipped": True,
+                    "entries": count_lines(self.lexicon_reviewed)}
         self.require_key("lexicon review")
-        run_cmd([PY, str(SCRIPTS / "review_lexicon.py"), "--track", "bn_latn", "--provider", self.a.provider,
-                 "--lexicon", str(self.lexicon), "--output", str(self.lexicon_reviewed),
-                 "--batch-size", "25"])
-        return {"lexicon_reviewed": str(self.lexicon_reviewed), "entries": count_lines(self.lexicon_reviewed)}
+        cmd = [PY, str(SCRIPTS / "review_lexicon.py"), "--track", "bn_latn", "--provider", self.a.provider,
+               "--lexicon", str(self.lexicon), "--output", str(self.lexicon_reviewed),
+               "--batch-size", "25"]
+        if self.a.review_limit:
+            cmd += ["--limit", str(self.a.review_limit)]
+        run_cmd(cmd)
+        return {"lexicon_reviewed": str(self.lexicon_reviewed), "entries": count_lines(self.lexicon_reviewed),
+                "review_limit": self.a.review_limit}
 
     def do_apply(self):
         run_cmd([PY, str(SCRIPTS / "apply_lexicon.py"), "--track", "bn_latn",
@@ -160,9 +170,11 @@ class Pipeline:
         return {"rows_in": total, "converted": count_lines(self.converted), "unknown_quarantined": unknown}
 
     def do_gold(self):
-        self.require_key("gold romanization")
+        if self.a.gold_romanizer == "llm":
+            self.require_key("gold romanization")
         cmd = [PY, str(SCRIPTS / "build_gold_fleurs.py"), "--config", "bn_in", "--track", "bn_latn",
-               "--out-dir", str(self.gold_dir), "--provider", self.a.provider, "--batch-size", "10"]
+               "--out-dir", str(self.gold_dir), "--provider", self.a.provider, "--batch-size", "10",
+               "--romanizer", self.a.gold_romanizer]
         if self.a.gold_limit:
             cmd += ["--limit", str(self.a.gold_limit)]
         run_cmd(cmd)
@@ -183,10 +195,12 @@ class Pipeline:
         return {"stats": stats}
 
     def do_baseline(self):
-        self.require_key("baseline LLM unknowns")
+        unknown_provider = "rule" if (self.a.gold_romanizer == "rule" or self.a.provider == "rule") else self.a.provider
+        if unknown_provider != "rule":
+            self.require_key("baseline LLM unknowns")
         cmd = [PY, str(SCRIPTS / "score_baseline.py"), "--gold", str(self.gold),
                "--lexicon", str(self.lexicon_reviewed), "--lang", "bn", "--track", "bn_latn",
-               "--out", str(self.baseline_out), "--unknown-provider", self.a.provider]
+               "--out", str(self.baseline_out), "--unknown-provider", unknown_provider]
         if self.a.gold_limit:
             cmd += ["--limit", str(self.a.gold_limit)]
         r = run_cmd(cmd, capture=True)
@@ -215,6 +229,9 @@ class Pipeline:
         if prepared_dst.exists():
             shutil.rmtree(prepared_dst)
         shutil.copytree(self.prepared, prepared_dst)
+        ds_meta = {"title": "tinyasr-bn-latn-data", "id": slug,
+                   "licenses": [{"name": "CC0-1.0"}]}
+        (upload / "dataset-metadata.json").write_text(json.dumps(ds_meta, indent=2))
         kaggle = str(Path(sys.executable).with_name("kaggle.exe")) if os.name == "nt" \
             else shutil.which("kaggle") or "kaggle"
         print(f"kaggle dataset: {slug} (staging {upload})")
@@ -267,7 +284,7 @@ class Pipeline:
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--smoke", action="store_true", help="Tiny end-to-end proof (3 videos, 90 gold clips)")
-    p.add_argument("--provider", choices=["groq", "grok", "mock"], default="groq")
+    p.add_argument("--provider", choices=["groq", "grok", "rule", "mock"], default="groq")
     p.add_argument("--data-root", type=Path, default=ROOT / "data")
     p.add_argument("--state-dir", type=Path, default=None)
     p.add_argument("--max-videos", type=int, default=0)
@@ -277,6 +294,12 @@ def main():
                    help="Words per LLM call (qwen creator default; 120b reviewer uses 25)")
     p.add_argument("--stock-max-cer", type=float, default=0.45)
     p.add_argument("--max-hours-per-speaker", type=float, default=-1.0)
+    p.add_argument("--gold-romanizer", choices=["llm", "rule"], default="llm",
+                   help="llm = per-sentence LLM gold; rule = offline transliterator (quota fallback, labelled rule-based)")
+    p.add_argument("--skip-review", action="store_true",
+                   help="Skip LLM lexicon review (earlier full review changed only 1.2% of entries)")
+    p.add_argument("--review-limit", type=int, default=200,
+                   help="Review only the N most frequent lexicon entries (0=all)")
     p.add_argument("--stock-filter", action="store_true",
                    help="Enable per-clip stock CER filter (default off; measured 89% false rejection on YODAS short far-field clips)")
     p.add_argument("--max-reject-ratio", type=float, default=0.20)

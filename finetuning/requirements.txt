@@ -11,3 +11,4 @@ sentencepiece>=0.2,<1
 safetensors>=0.4,<1
 huggingface_hub>=0.24,<1
 kaggle>=1.7,<2
+indic-transliteration>=2.2,<3

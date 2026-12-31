@@ -76,11 +76,13 @@ def main():
         p.error("No API key in environment (GROQ_API_KEY or XAI_API_KEY). Use --provider mock for plumbing tests.")
 
     entries = [json.loads(l) for l in a.lexicon.read_text(encoding="utf-8").splitlines() if l.strip()]
-    if a.limit:
-        entries = entries[: a.limit]
+    # --limit reviews only the first N entries (lexicon order is frequency
+    # descending from build_lexicon, so these are the highest-impact words);
+    # ALL entries are still written out, unreviewed ones pass through.
+    to_review = entries[: a.limit] if a.limit else entries
     n_changed = n_verified = 0
-    for i in range(0, len(entries), a.batch_size):
-        batch = entries[i : i + a.batch_size]
+    for i in range(0, len(to_review), a.batch_size):
+        batch = to_review[i : i + a.batch_size]
         pairs = {e["native"]: e["converted"] for e in batch}
         if a.provider == "mock":
             reviewed = pairs
@@ -110,10 +112,10 @@ def main():
                 e["label_source"] = "LLM-verified"
                 e["reviewed_by"] = f"{a.provider}:{model}"
                 n_verified += 1
-        print(f"{min(i + a.batch_size, len(entries))}/{len(entries)} reviewed (changed={n_changed} verified={n_verified})")
+        print(f"{min(i + a.batch_size, len(to_review))}/{len(to_review)} reviewed (changed={n_changed} verified={n_verified})", flush=True)
     a.output.parent.mkdir(parents=True, exist_ok=True)
     a.output.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
-    print(f"DONE verified={n_verified}/{len(entries)} changed={n_changed} -> {a.output}")
+    print(f"DONE verified={n_verified}/{len(to_review)} reviewed of {len(entries)} total (changed={n_changed}) -> {a.output}")
 
 
 if __name__ == "__main__":

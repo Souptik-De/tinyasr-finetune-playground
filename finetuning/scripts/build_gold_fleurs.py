@@ -57,6 +57,9 @@ def main():
                    help="Default openai/gpt-oss-120b (different LLM from lexicon creator qwen)")
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--batch-size", type=int, default=10)
+    p.add_argument("--romanizer", choices=["llm", "rule"], default="llm",
+                   help="llm = per-sentence LLM (default); rule = offline transliterate_bn.py "
+                        "(quota fallback, labelled rule-based, not LLM-verified)")
     a = p.parse_args()
 
     if a.provider == "groq":
@@ -69,8 +72,8 @@ def main():
         model = a.model or os.environ.get("GROK_MODEL", "grok-4.3")
     else:
         api_key, base_url, model = None, None, "mock"
-    if a.provider != "mock" and not api_key:
-        p.error("No API key in environment (GROQ_API_KEY or XAI_API_KEY). Use --provider mock for plumbing tests.")
+    if a.romanizer == "llm" and a.provider != "mock" and not api_key:
+        p.error("No API key in environment (GROQ_API_KEY or XAI_API_KEY). Use --provider mock for plumbing tests, or --romanizer rule offline.")
 
     import pyarrow.parquet as pq
 
@@ -121,7 +124,11 @@ def main():
         for i in range(0, len(rows), a.batch_size):
             batch = rows[i : i + a.batch_size]
             texts = [r["text"] for r in batch]
-            if a.provider == "mock":
+            if a.romanizer == "rule":
+                from transliterate_bn import romanize_bn
+                converted = [romanize_bn(t) for t in texts]
+                converter = "rule:indic-transliteration-KOLKATA+conventions"
+            elif a.provider == "mock":
                 converted, converter = texts, "mock"
             else:
                 for attempt in range(7):
@@ -144,7 +151,8 @@ def main():
                 if ok and len(conv.split()) < max(1, len(r["text"].split()) - 1):
                     ok, reason = False, "word count dropped (unconverted words deleted?)"
                 out = {**r, "text": conv, "source_text": r["text"], "track": a.track,
-                       "label_source": "LLM-verified", "converter": converter}
+                       "label_source": "LLM-verified" if a.romanizer == "llm" else "rule-transliteration",
+                       "converter": converter}
                 if ok:
                     fout.write(json.dumps(out, ensure_ascii=False) + "\n")
                     n_ok += 1

@@ -102,7 +102,7 @@ def main():
     p.add_argument("--track", required=True, choices=sorted(TRACKS))
     p.add_argument("--manifest", type=Path, help="Native-label JSONL (build mode)")
     p.add_argument("--lexicon", type=Path, help="lexicon.jsonl (build out / review base)")
-    p.add_argument("--provider", choices=["groq", "grok", "mock"], default="groq")
+    p.add_argument("--provider", choices=["groq", "grok", "rule", "mock"], default="groq")
     p.add_argument("--model", default=None)
     p.add_argument("--top-n", type=int, default=0,
                    help="0 = convert ALL unique words (default; owner decision)")
@@ -146,9 +146,9 @@ def main():
     print(f"{len(counts)} unique native words; converting top {len(candidates)} (min_count={a.min_count})")
 
     api_key, base_url, model = provider_setup(a.provider, a.model)
-    if a.provider != "mock" and not api_key:
+    if a.provider not in ("mock", "rule") and not api_key:
         p.error("No API key: set GROQ_API_KEY (or XAI_API_KEY) in the environment. "
-                "Use --provider mock for a plumbing test.")
+                "Use --provider mock or --provider rule for offline runs.")
 
     # Incremental write: entries land on disk per batch, so a rate-limit
     # stall/kill never loses hours of conversions (partial lexicon is usable;
@@ -167,6 +167,11 @@ def main():
             # Placeholder Latin forms (identity would fail entry validation
             # for Latin tracks and mask the hapax-inclusion behaviour).
             converted.update({nfc(w): f"mockword{len(converted) + j}" for j, w in enumerate(batch)})
+        elif a.provider == "rule":
+            if a.track != "bn_latn":
+                raise ValueError(f"--provider rule only supports bn_latn, got {a.track}")
+            from transliterate_bn import romanize_word
+            converted.update({nfc(w): romanize_word(w) for w in batch})
         else:
             for attempt in range(7):
                 try:
@@ -188,8 +193,9 @@ def main():
             if not entry_ok(conv, a.track):
                 n_invalid += 1
                 continue
+            conv_tag = "rule:transliterate_bn" if a.provider == "rule" else f"{a.provider}:{model}"
             e = {"native": w, "converted": conv, "count": counts[w],
-                 "checked": False, "converter": f"{a.provider}:{model}"}
+                 "checked": False, "converter": conv_tag}
             entries.append(e)
             fout.write(json.dumps(e, ensure_ascii=False) + "\n")
         fout.flush()
@@ -197,7 +203,7 @@ def main():
     # Retry pass for words the LLM omitted (key mismatches / dropped keys):
     # smaller batches usually recover them; these are often the most frequent
     # words, so omitting them poisons every row at apply time.
-    if a.provider != "mock":
+    if a.provider not in ("mock", "rule"):
         missing_retry = [w for w in candidates if nfc(w) not in converted]
         if missing_retry:
             print(f"retrying {len(missing_retry)} omitted words at batch-size 10...")
