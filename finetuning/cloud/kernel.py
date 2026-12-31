@@ -99,7 +99,7 @@ def main():
     if not (UPSTREAM / "train/run.py").exists():
         run([sys.executable, "-c",
              "from huggingface_hub import snapshot_download;"
-             f" snapshot_download(repo_id='TelegramMessenger/TinyASR', repo_type='dataset', "
+             f" snapshot_download(repo_id='TelegramMessenger/TinyASR', repo_type='model', "
              f"local_dir='{UPSTREAM}', allow_patterns=['train/*','checkpoints/float32/bn/*','checkpoints/manifest.json','models/silero_vad.onnx.gz'])"])
     train_dir = UPSTREAM / "train"
 
