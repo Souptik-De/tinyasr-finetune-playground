@@ -106,6 +106,8 @@ class Pipeline:
         args = [PY, str(SCRIPTS / "extract_yodas.py"), "--lang", "bn", "--shard", "0000",
                 "--out-dir", str(self.extract_dir),
                 "--max-videos", str(self.a.max_videos), "--max-hours", str(self.a.max_hours)]
+        if self.a.max_hours_per_speaker > 0:
+            args += ["--max-hours-per-speaker", str(self.a.max_hours_per_speaker)]
         if (self.extract_dir / "manifest.jsonl").exists() and count_lines(self.extract_dir / "manifest.jsonl") > 0 \
                 and not self.a.force_stage == "extract":
             # resume inside extract: script skips already-cut wavs via manifest append logic
@@ -172,8 +174,9 @@ class Pipeline:
     def do_gold(self):
         if self.a.gold_romanizer == "llm":
             self.require_key("gold romanization")
+        gold_provider = "groq" if self.a.provider == "rule" else self.a.provider
         cmd = [PY, str(SCRIPTS / "build_gold_fleurs.py"), "--config", "bn_in", "--track", "bn_latn",
-               "--out-dir", str(self.gold_dir), "--provider", self.a.provider, "--batch-size", "10",
+               "--out-dir", str(self.gold_dir), "--provider", gold_provider, "--batch-size", "10",
                "--romanizer", self.a.gold_romanizer]
         if self.a.gold_limit:
             cmd += ["--limit", str(self.a.gold_limit)]
@@ -235,11 +238,22 @@ class Pipeline:
         kaggle = str(Path(sys.executable).with_name("kaggle.exe")) if os.name == "nt" \
             else shutil.which("kaggle") or "kaggle"
         print(f"kaggle dataset: {slug} (staging {upload})")
-        r = subprocess.run([kaggle, "datasets", "create", "-p", str(upload)], capture_output=True, text=True)
+        r = subprocess.run([kaggle, "datasets", "create", "-p", str(upload), "-r", "zip"])
         if r.returncode != 0:
-            print((r.stdout or "")[-500:], (r.stderr or "")[-500:])
-            subprocess.run([kaggle, "datasets", "version", "-p", str(upload), "-m", "bn_latn update"],
-                           check=False)
+            rv = subprocess.run([kaggle, "datasets", "version", "-p", str(upload), "-r", "zip", "-m", "bn_latn update"])
+            if rv.returncode != 0:
+                raise GateStop(f"kaggle dataset upload failed (exit {rv.returncode})")
+        # Kaggle takes ~1-3 min after upload to index a new/updated dataset;
+        # pushing the kernel before status=="ready" silently drops dataset_sources.
+        for _ in range(30):
+            st = subprocess.run([kaggle, "datasets", "status", slug], capture_output=True, text=True)
+            if st.returncode == 0 and "ready" in (st.stdout or "").lower():
+                print(f"dataset {slug} is ready")
+                break
+            print(f"waiting for dataset {slug} to finish processing...")
+            time.sleep(20)
+        else:
+            raise GateStop(f"kaggle dataset {slug} did not become ready in time")
         staging = self.data / "kernel_staging"
         if staging.exists():
             shutil.rmtree(staging)

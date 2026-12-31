@@ -191,15 +191,45 @@ def decode_video_to_wav(webm_path: Path, wav_path: Path):
     )
 
 
-def extract_audio(segments, out_dir: Path, lang, shard, tar_file=None, max_hours=0.0):
+def extract_audio(segments, out_dir: Path, lang, shard, tar_file=None, max_hours=0.0, max_hours_per_speaker=0.0):
+    import soundfile as sf
     by_video = {}
     for s in segments:
         by_video.setdefault(s["video_id"], []).append(s)
-    wanted = set(by_video)
     (out_dir / "audio").mkdir(parents=True, exist_ok=True)
     manifest_path = out_dir / "manifest.jsonl"
     done = {s["id"] for s in segments if (out_dir / "audio" / f"{s['id']}.wav").exists()}
+    # Count already-extracted audio toward max_hours (capped per speaker) and skip videos
+    # whose clips are all done or already at the per-speaker cap.
+    cap_sec = max_hours_per_speaker * 3600 if max_hours_per_speaker else 0.0
     hours = 0.0
+    spk_sec = {}
+    if manifest_path.exists():
+        for line in manifest_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            rel = row.get("audio", "")
+            spk = row.get("speaker", "")
+            p = out_dir / rel
+            if p.exists():
+                try:
+                    d = sf.info(str(p)).duration
+                    prev = spk_sec.get(spk, 0.0)
+                    spk_sec[spk] = prev + d
+                    if cap_sec > 0:
+                        hours += max(0.0, min(cap_sec - prev, d))
+                    else:
+                        hours += d
+                except Exception:  # noqa: BLE001
+                    pass
+    wanted = {
+        vid for vid, segs in by_video.items()
+        if any(s["id"] not in done for s in segs) and (cap_sec <= 0 or spk_sec.get(vid, 0.0) < cap_sec)
+    }
+    print(f"resume state: {len(done)} clips / {hours/3600:.2f} capped-h already on disk; {len(wanted)} videos remaining")
+    if not wanted or (max_hours and hours / 3600 >= max_hours):
+        return hours / 3600
     fout = manifest_path.open("a", encoding="utf-8")
     try:
         if tar_file:
@@ -235,6 +265,8 @@ def extract_audio(segments, out_dir: Path, lang, shard, tar_file=None, max_hours
                     for s in by_video[vid]:
                         if s["id"] in done:
                             continue
+                        if cap_sec > 0 and spk_sec.get(vid, 0.0) + s["duration"] > cap_sec:
+                            break
                         out_wav = out_dir / "audio" / f"{s['id']}.wav"
                         i0 = int(round(s["start"] * rate))
                         i1 = int(round((s["start"] + s["duration"]) * rate))
@@ -242,6 +274,7 @@ def extract_audio(segments, out_dir: Path, lang, shard, tar_file=None, max_hours
                             print(f"skip {s['id']}: start beyond decoded audio", file=sys.stderr)
                             continue
                         sf.write(str(out_wav), samples[i0:i1], rate, subtype="PCM_16")
+                        spk_sec[vid] = spk_sec.get(vid, 0.0) + s["duration"]
                         hours += s["duration"]
                         fout.write(json.dumps(
                             {"id": s["id"], "audio": f"audio/{s['id']}.wav",
@@ -272,6 +305,7 @@ def main():
     p.add_argument("--out-dir", type=Path, required=True)
     p.add_argument("--max-videos", type=int, default=200)
     p.add_argument("--max-hours", type=float, default=0.0, help="Stop audio extraction after N hours (0=all wanted)")
+    p.add_argument("--max-hours-per-speaker", type=float, default=0.0, help="Cap extracted hours per video/speaker (0=no cap)")
     p.add_argument("--min-duration", type=float, default=0.8)
     p.add_argument("--max-duration", type=float, default=30.0)
     p.add_argument("--min-words", type=int, default=3)
@@ -293,7 +327,7 @@ def main():
         print(f"{len(segments)} segments, {total_h:.2f} h from {len({s['video_id'] for s in segments})} videos -> {seg_path}")
     if a.metadata_only:
         return
-    hours = extract_audio(segments, a.out_dir, a.lang, a.shard, a.tar_file, a.max_hours)
+    hours = extract_audio(segments, a.out_dir, a.lang, a.shard, a.tar_file, a.max_hours, a.max_hours_per_speaker)
     print(f"extracted {hours/3600:.2f} h -> {a.out_dir}/manifest.jsonl")
 
 

@@ -101,7 +101,7 @@ def main():
     # clip/speaker appears in both manifests.
     gold_ids = {str(r["id"]) for r in gold_rows}
     gold_groups = {group_of(r) for r in gold_rows}
-    kept, rejected = [], []
+    kept, rejected, capped = [], [], []
     capped_hours = {}
     for is_gold, source_rows in ((False, rows), (True, gold_rows)):
         for r in source_rows:
@@ -130,7 +130,7 @@ def main():
             if a.max_hours_per_speaker and not is_gold:
                 used = capped_hours.get(grp, 0.0)
                 if used + dur > a.max_hours_per_speaker * 3600:
-                    rejected.append((r.get("id"), f"per-speaker hour cap ({grp})"))
+                    capped.append((r.get("id"), f"per-speaker hour cap ({grp})"))
                     continue
                 capped_hours[grp] = used + dur
             kept.append({**r, "_mono": mono, "_dur": dur, "_is_gold": is_gold, "_group": grp})
@@ -160,7 +160,7 @@ def main():
         "\n".join(x["text"] for x in splits["train"]) + "\n", encoding="utf-8")
     stats = {
         "track": a.track, "input_rows": len(rows) + len(gold_rows), "gold_rows": len(gold_rows),
-        "kept": len(kept), "rejected": len(rejected),
+        "kept": len(kept), "rejected": len(rejected), "capped": len(capped),
         "rejected_sample": [{"id": i, "reason": r} for i, r in rejected[:20]],
         "splits": {k: {"rows": len(v), "hours": round(hours[k] / 3600, 3)} for k, v in splits.items()},
         "groups": {"total": len(speakers), "field": a.group_field},
