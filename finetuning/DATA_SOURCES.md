@@ -34,9 +34,16 @@ Pipeline quality steps (owner review):
 - **Re-segmentation:** captions are merged/split using word timestamps into
   complete ~5–15 s phrases (`extract_yodas.py --resegment`, default on)
   instead of raw mid-sentence fragments.
-- **Stock-model filter:** `filter_by_stock.py` runs stock `bn`/`hi` on each
-  clip and drops clips whose caption CER vs the stock hypothesis is high
-  (misaligned, wrong-language, or music captions).
+- **Stock-model filter — measured and DISABLED by default:** `filter_by_stock.py`
+  runs stock `bn`/`hi` per clip, but the live smoke test (2026-12-31) rejected
+  **89%** of YODAS phrases: 80/112 dropped clips produced *no* stock output
+  at all (VAD never opens on short far-field clips; even per-video
+  concatenated audio reached only 10–16% caption-word overlap), while the
+  same path transcribes FLEURS bn near-perfectly and whole YODAS files at
+  correct caption timestamps. Per-clip stock CER therefore measures the
+  filter, not caption quality, on this corpus. `run_all.py` skips it unless
+  `--stock-filter` is passed; caption heuristic filters above plus the
+  gold-set CER remain the quality gates.
 - **Per-video hour cap:** YODAS metadata in this release has **no channel
   column** (verified: columns are id/shard/transcript/…), so grouping is by
   video and `prepare_dataset.py --max-hours-per-speaker` caps any one

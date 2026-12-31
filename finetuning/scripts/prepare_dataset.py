@@ -96,10 +96,19 @@ def main():
 
     rows = load_rows(a.manifest)
     gold_rows = load_rows(a.gold_test_manifest) if a.gold_test_manifest else []
+    # No-leakage guarantee: gold IDs and gold groups (speakers/channels) are
+    # removed from the silver train/valid pool entirely, even if the same
+    # clip/speaker appears in both manifests.
+    gold_ids = {str(r["id"]) for r in gold_rows}
+    gold_groups = {group_of(r) for r in gold_rows}
     kept, rejected = [], []
     capped_hours = {}
     for is_gold, source_rows in ((False, rows), (True, gold_rows)):
         for r in source_rows:
+            if not is_gold and (str(r["id"]) in gold_ids or group_of(r) in gold_groups):
+                why = "gold id leak" if str(r["id"]) in gold_ids else "gold speaker/group leak"
+                rejected.append((r.get("id"), why))
+                continue
             ok, reason = validate(r["text"], a.track)
             if not ok:
                 rejected.append((r.get("id"), f"transcript: {reason}"))

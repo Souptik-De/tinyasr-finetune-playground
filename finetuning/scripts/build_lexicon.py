@@ -29,7 +29,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tracks import TRACKS  # noqa: E402
+from tracks import TRACKS, entry_ok, normalize_punct  # noqa: E402
 
 _EDGE_PUNCT = ".,?!'\"()[]…—-:;।«»"
 _DIGITS = re.compile(r"^[0-9০-৯]+$")
@@ -97,8 +97,10 @@ def main():
     p.add_argument("--lexicon", type=Path, help="lexicon.jsonl (build out / review base)")
     p.add_argument("--provider", choices=["groq", "grok", "mock"], default="groq")
     p.add_argument("--model", default=None)
-    p.add_argument("--top-n", type=int, default=4000)
-    p.add_argument("--min-count", type=int, default=2)
+    p.add_argument("--top-n", type=int, default=0,
+                   help="0 = convert ALL unique words (default; owner decision)")
+    p.add_argument("--min-count", type=int, default=1,
+                   help="Include words seen once by default (owner decision)")
     p.add_argument("--batch-size", type=int, default=60)
     p.add_argument("--export-review", type=Path, help="Write hand-check TSV to this path")
     p.add_argument("--review-top", type=int, default=2000)
@@ -132,7 +134,8 @@ def main():
 
     rows = [json.loads(l) for l in a.manifest.read_text(encoding="utf-8").splitlines() if l.strip()]
     counts = word_frequencies(rows)
-    candidates = [w for w, c in counts.most_common(a.top_n) if c >= a.min_count]
+    ranked = counts.most_common(a.top_n if a.top_n > 0 else None)
+    candidates = [w for w, c in ranked if c >= a.min_count]
     print(f"{len(counts)} unique native words; converting top {len(candidates)} (min_count={a.min_count})")
 
     api_key, base_url, model = provider_setup(a.provider, a.model)
@@ -144,7 +147,9 @@ def main():
     for i in range(0, len(candidates), a.batch_size):
         batch = candidates[i : i + a.batch_size]
         if a.provider == "mock":
-            converted.update({w: w for w in batch})
+            # Placeholder Latin forms (identity would fail entry validation
+            # for Latin tracks and mask the hapax-inclusion behaviour).
+            converted.update({w: f"mockword{len(converted) + j}" for j, w in enumerate(batch)})
         else:
             for attempt in range(7):
                 try:
@@ -163,9 +168,18 @@ def main():
     missing = [w for w in candidates if w not in converted]
     if missing:
         print(f"WARNING: LLM returned no conversion for {len(missing)} words (excluded): {missing[:10]}")
-    entries = [{"native": w, "converted": converted[w].strip(), "count": counts[w],
-                "checked": False, "converter": f"{a.provider}:{model}"}
-               for w in candidates if w in converted]
+    entries, n_invalid = [], 0
+    for w in candidates:
+        if w not in converted:
+            continue
+        conv = normalize_punct(converted[w].strip(), a.track)
+        if not entry_ok(conv, a.track):
+            n_invalid += 1
+            continue
+        entries.append({"native": w, "converted": conv, "count": counts[w],
+                        "checked": False, "converter": f"{a.provider}:{model}"})
+    if n_invalid:
+        print(f"WARNING: excluded {n_invalid} empty/invalid conversions (words will quarantine at apply time)")
     a.lexicon.parent.mkdir(parents=True, exist_ok=True)
     a.lexicon.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
     covered = sum(e["count"] for e in entries)

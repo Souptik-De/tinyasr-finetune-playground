@@ -42,6 +42,38 @@ def validate(text: str, track: str) -> tuple[bool, str]:
     return True, "ok"
 
 
+_PUNCT_NORM = {
+    "।": ".", "॥": ".", "’": "'", "‘": "'", "“": '"', "”": '"',
+    "–": "-", "—": "-", "…": "...", "‌": "", "‍": "", "﻿": "",
+}
+
+
+def normalize_punct(text: str, track: str) -> str:
+    """Danda -> '.' for Latin tracks (kept in mixed, where it is the
+    sentence-final mark); curly quotes/dashes/ellipsis -> ASCII always."""
+    for src, dst in _PUNCT_NORM.items():
+        if src in ("।", "॥") and TRACKS[track]["output"] != "latin":
+            continue
+        text = text.replace(src, dst)
+    return text
+
+
+def entry_ok(converted: str, track: str) -> bool:
+    """A converted word/entry must be non-empty and valid for the track.
+    Latin: full validation. Mixed: single word may be native-only or
+    Latin-only, but never empty and never the wrong native script."""
+    c = converted.strip()
+    if not c:
+        return False
+    if TRACKS[track]["output"] == "latin":
+        return validate(c, track)[0]
+    lo, hi = TRACKS[track]["range"]
+    olo, ohi = TRACKS[track]["other_range"]
+    if any(olo <= ch <= ohi for ch in c):
+        return False
+    return any(lo <= ch <= hi for ch in c) or all(ord(ch) < 128 for ch in c)
+
+
 TRACKS = {
     "bn_latn": {
         "base_lang": "bn",

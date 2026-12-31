@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_lexicon import _EDGE_PUNCT, is_passthrough  # noqa: E402
-from tracks import TRACKS, validate  # noqa: E402
+from tracks import TRACKS, entry_ok, normalize_punct, validate  # noqa: E402
 
 
 def convert_token(token: str, lexicon: dict, unknown: list) -> str:
@@ -53,10 +53,20 @@ def main():
     a = p.parse_args()
 
     lexicon = {}
+    n_rejected_entries = 0
     for l in a.lexicon.read_text(encoding="utf-8").splitlines():
-        if l.strip():
-            r = json.loads(l)
-            lexicon[r["native"]] = r["converted"]
+        if not l.strip():
+            continue
+        r = json.loads(l)
+        converted = normalize_punct(str(r.get("converted", "")), a.track)
+        if not entry_ok(converted, a.track):
+            n_rejected_entries += 1
+            continue
+        lexicon[r["native"]] = converted
+    if n_rejected_entries:
+        print(f"rejected {n_rejected_entries} empty/invalid lexicon entries (words using them will be quarantined)")
+    if not lexicon:
+        p.error("Lexicon has no valid entries after normalization/validation")
     rows = [json.loads(l) for l in a.input.read_text(encoding="utf-8").splitlines() if l.strip()]
     a.output.parent.mkdir(parents=True, exist_ok=True)
     unknown_path = a.output.with_suffix(a.output.suffix + ".unknown.jsonl")
@@ -64,6 +74,7 @@ def main():
     with a.output.open("w", encoding="utf-8") as fout, unknown_path.open("w", encoding="utf-8") as funk:
         for r in rows:
             conv, unknown = convert_text(r["text"], lexicon)
+            conv = normalize_punct(conv, a.track)
             ok, reason = validate(conv, a.track)
             out = {**r, "text": conv, "source_text": r["text"], "track": a.track,
                    "converter": "lexicon"}
