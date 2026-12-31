@@ -1,0 +1,13 @@
+# Data-pipeline dependencies (local prep + Kaggle kernel).
+# Training itself additionally needs torch/torchaudio/k2/icefall from the
+# upstream train/ requirements -- see finetuning/README.md (cloud step).
+numpy>=1.26,<3
+pandas>=2.0,<3
+pyarrow>=14,<20
+requests>=2.31,<3
+scipy>=1.12,<2
+soundfile>=0.12,<1
+sentencepiece>=0.2,<1
+safetensors>=0.4,<1
+huggingface_hub>=0.24,<1
+kaggle>=1.7,<2

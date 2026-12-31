@@ -60,6 +60,13 @@ Open **<http://127.0.0.1:7860>**, allow microphone access (or upload an audio fi
 
 Model files, the upstream checkout, and compiled native binaries are ignored by Git.
 
+## Fine-Tuning (Track B)
+
+Plan, transcript conventions, and data pipeline for Bengali/Hindi
+**Romanized Latin** and **mixed-script** models live in
+[`finetuning/`](finetuning/README.md). Native-script models are used as-is
+(stock `bn`/`hi` above — already good enough, no fine-tuning).
+
 ## References
 
 - [TinyASR GitHub repository](https://github.com/dkaraush/tinyasr)

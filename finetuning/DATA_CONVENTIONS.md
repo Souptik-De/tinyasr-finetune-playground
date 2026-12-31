@@ -2,16 +2,17 @@
 
 Every fine-tuned model gets **exactly one output convention**. Mixing conventions
 in a single training set teaches the model to guess randomly between spellings.
-The 6 tracks are:
+
+**Native-script fine-tuning is dropped** (owner decision): the stock `bn`/`hi`
+models are already good enough in native script, so native becomes a *source*
+label form (YODAS captions) and an *app* option, not a training track.
 
 | Track | Speech | Transcript output | Priority |
 |---|---|---|---|
 | `bn_latn` | Bengali | **Romanized Latin** (`ami ajke office jacchi`) | **1 (first)** |
-| `bn_mix` | Bengali + English code-mixed | Mixed script (Bengali script + Latin English words) | 2 |
-| `bn_native` | Bengali | Native Bengali script (stock-model style) | 3 |
-| `hi_latn` | Hindi | **Romanized Latin** (`main aaj office ja raha hoon`) | 2 (after bn_latn) |
-| `hi_mix` | Hindi + English code-mixed | Mixed script (Devanagari + Latin English words) | 3 |
-| `hi_native` | Hindi | Native Devanagari script (stock-model style) | 4 |
+| `hi_latn` | Hindi | **Romanized Latin** (`main aaj office ja raha hoon`) | 2 |
+| `bn_mix` | Bengali + English code-mixed | Mixed script (Bengali script + Latin English words) | 3 |
+| `hi_mix` | Hindi + English code-mixed | Mixed script (Devanagari + Latin English words) | 4 |
 
 ## Same sentence in all three conventions
 
@@ -80,7 +81,7 @@ Same principles as `bn_latn`, plus:
 4. Nasalization (ँ/ं) → `n` before the consonant or `m`: `hoon` (हूँ), `main` (मैं).
 5. `sh` শ/ष/श → `sh`; `ch` → `ch`; `v`/`w` → write `v` in loans (`very`), `w` in native words (`woh` वह) — pick one per word in the glossary.
 
-## Native & mixed tracks
+## Native source labels & mixed tracks
 
 - `bn_native` / `hi_native`: standard script spelling, keep stock model's
   conventions (capitalization n/a for these scripts; retain `।`/`.` sentence ends

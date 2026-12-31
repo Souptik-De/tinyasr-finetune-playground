@@ -12,3 +12,21 @@ tinyasr/
 *.dll
 *.so
 *.dylib
+# Fine-tuning: data, checkpoints, exports, cloud workdirs (never commit)
+finetuning/data/
+finetuning/work/
+finetuning/cloud/kaggle.json
+work/
+data/
+exports/
+exp/
+tok/
+*.safetensors
+*.pt
+*.pth
+*.parquet
+*.webm
+*.flac
+kaggle.json
+.env
+*.key
