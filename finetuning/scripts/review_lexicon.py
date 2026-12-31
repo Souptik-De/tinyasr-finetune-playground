@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """LLM review pass over a word lexicon (different LLM than the creator).
 
-The lexicon creator is gpt-oss-120b (build_lexicon.py); the reviewer
-defaults to qwen/qwen3.8-27b. For each native->converted entry the reviewer
+The lexicon creator is qwen/qwen3.8-27b (build_lexicon.py, fast bulk);
+the reviewer defaults to openai/gpt-oss-120b (strongest sampled quality,
+used where call count is lower). For each native->converted entry the reviewer
 returns a corrected mapping under the track conventions; reviewed entries
 (including unchanged ones) are labelled label_source="LLM-verified" with
 checked=true and reviewed_by=<model>. Entries the reviewer breaks
@@ -45,7 +46,8 @@ def review_batch(pairs, track, model, api_key, base_url, max_tokens=8192):
     out = json.loads(content)
     if not isinstance(out, dict):
         raise ValueError(f"reviewer returned non-object: {content[:300]!r}")
-    return out
+    import unicodedata
+    return {unicodedata.normalize("NFC", k): v for k, v in out.items()}
 
 
 def main():
@@ -55,7 +57,7 @@ def main():
     p.add_argument("--track", required=True, choices=sorted(TRACKS))
     p.add_argument("--provider", choices=["groq", "grok", "mock"], default="groq")
     p.add_argument("--model", default=None,
-                   help="Default qwen/qwen3.8-27b (different LLM from lexicon creator)")
+                   help="Default openai/gpt-oss-120b (different LLM from lexicon creator)")
     p.add_argument("--batch-size", type=int, default=40)
     p.add_argument("--limit", type=int, default=0)
     a = p.parse_args()
@@ -63,7 +65,7 @@ def main():
     if a.provider == "groq":
         api_key = os.environ.get("GROQ_API_KEY")
         base_url = os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
-        model = a.model or os.environ.get("GROQ_MODEL_REVIEW", "qwen/qwen3.8-27b")
+        model = a.model or os.environ.get("GROQ_MODEL_REVIEW", "openai/gpt-oss-120b")
     elif a.provider == "grok":
         api_key = os.environ.get("XAI_API_KEY") or os.environ.get("GROK_API_KEY")
         base_url = os.environ.get("XAI_BASE_URL", "https://api.x.ai/v1")
@@ -97,7 +99,8 @@ def main():
                     print(f"batch @{i}: {e} -- retry in {wait}s", file=sys.stderr)
                     time.sleep(wait)
         for e in batch:
-            raw = str(reviewed.get(e["native"], e["converted"]))
+            import unicodedata as _ud
+            raw = str(reviewed.get(_ud.normalize("NFC", e["native"]), e["converted"]))
             conv = normalize_punct(raw.strip(), a.track)
             if entry_ok(conv, a.track):
                 if conv != e["converted"]:

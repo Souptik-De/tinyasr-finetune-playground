@@ -2,8 +2,8 @@
 """Build the hand-checked-style gold test set from google/fleurs bn_in test.
 
 No human step: FLEURS native transcripts are Romanized per sentence by a
-DIFFERENT LLM than the lexicon creator (default qwen/qwen3.8-27b vs the
-lexicon's gpt-oss-120b) and every row is labelled label_source="LLM-verified".
+DIFFERENT LLM than the lexicon creator (default openai/gpt-oss-120b vs the
+lexicon's qwen/qwen3.8-27b) and every row is labelled label_source="LLM-verified".
 This replaces the manual gold_review.py step for bn_latn; the gold set is
 independent (FLEURS speakers/clips never appear in YODAS training data) and
 prepare_dataset.py --gold-test-manifest consumes it exclusively as test.
@@ -54,7 +54,7 @@ def main():
     p.add_argument("--cache-dir", type=Path, default=Path("finetuning/data/cache"))
     p.add_argument("--provider", choices=["groq", "grok", "mock"], default="groq")
     p.add_argument("--model", default=None,
-                   help="Default qwen/qwen3.8-27b (different LLM from lexicon creator gpt-oss-120b)")
+                   help="Default openai/gpt-oss-120b (different LLM from lexicon creator qwen)")
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--batch-size", type=int, default=10)
     a = p.parse_args()
@@ -62,7 +62,7 @@ def main():
     if a.provider == "groq":
         api_key = os.environ.get("GROQ_API_KEY")
         base_url = os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
-        model = a.model or os.environ.get("GROQ_MODEL_GOLD", "qwen/qwen3.8-27b")
+        model = a.model or os.environ.get("GROQ_MODEL_GOLD", "openai/gpt-oss-120b")
     elif a.provider == "grok":
         api_key = os.environ.get("XAI_API_KEY") or os.environ.get("GROK_API_KEY")
         base_url = os.environ.get("XAI_BASE_URL", "https://api.x.ai/v1")

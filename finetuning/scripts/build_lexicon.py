@@ -75,14 +75,21 @@ def llm_convert_words(words, track, model, api_key, base_url, max_tokens=8192):
     out = json.loads(content)
     if not isinstance(out, dict):
         raise ValueError(f"LLM returned non-object: {content[:300]!r}")
-    return out
+    # Bengali conjuncts/vowel signs can come back in a different Unicode
+    # normalization form than the candidate keys -- match on NFC.
+    import unicodedata
+    return {unicodedata.normalize("NFC", k): v for k, v in out.items()}
 
 
 def provider_setup(provider, model_arg):
     if provider == "groq":
+        # Creator default is Qwen (fast, high Groq limits). gpt-oss-120b was
+        # the original creator but exhausts free-tier daily quota on bulk
+        # word conversion (measured: 864s Retry-After at ~1k words); it now
+        # serves as the lexicon REVIEWER (review_lexicon.py) instead.
         return (os.environ.get("GROQ_API_KEY"),
                 os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
-                model_arg or os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"))
+                model_arg or os.environ.get("GROQ_MODEL_LEXICON", "qwen/qwen3.8-27b"))
     if provider == "grok":
         return (os.environ.get("XAI_API_KEY") or os.environ.get("GROK_API_KEY"),
                 os.environ.get("XAI_BASE_URL", "https://api.x.ai/v1"),
@@ -143,13 +150,23 @@ def main():
         p.error("No API key: set GROQ_API_KEY (or XAI_API_KEY) in the environment. "
                 "Use --provider mock for a plumbing test.")
 
+    # Incremental write: entries land on disk per batch, so a rate-limit
+    # stall/kill never loses hours of conversions (partial lexicon is usable;
+    # re-running overwrites from scratch).
+    a.lexicon.parent.mkdir(parents=True, exist_ok=True)
+    fout = a.lexicon.open("w", encoding="utf-8")
+    import unicodedata
+    def nfc(w):
+        return unicodedata.normalize("NFC", w)
+
     converted = {}
+    entries, n_invalid = [], 0
     for i in range(0, len(candidates), a.batch_size):
         batch = candidates[i : i + a.batch_size]
         if a.provider == "mock":
             # Placeholder Latin forms (identity would fail entry validation
             # for Latin tracks and mask the hapax-inclusion behaviour).
-            converted.update({w: f"mockword{len(converted) + j}" for j, w in enumerate(batch)})
+            converted.update({nfc(w): f"mockword{len(converted) + j}" for j, w in enumerate(batch)})
         else:
             for attempt in range(7):
                 try:
@@ -164,24 +181,60 @@ def main():
                         wait = max(wait, int(ra))
                     print(f"batch @{i}: {e} -- retry in {wait}s", file=sys.stderr)
                     time.sleep(wait)
-        print(f"{min(i + a.batch_size, len(candidates))}/{len(candidates)} words")
-    missing = [w for w in candidates if w not in converted]
+        for w in batch:
+            if nfc(w) not in converted:
+                continue
+            conv = normalize_punct(converted[nfc(w)].strip(), a.track)
+            if not entry_ok(conv, a.track):
+                n_invalid += 1
+                continue
+            e = {"native": w, "converted": conv, "count": counts[w],
+                 "checked": False, "converter": f"{a.provider}:{model}"}
+            entries.append(e)
+            fout.write(json.dumps(e, ensure_ascii=False) + "\n")
+        fout.flush()
+        print(f"{min(i + a.batch_size, len(candidates))}/{len(candidates)} words (valid entries={len(entries)})", flush=True)
+    # Retry pass for words the LLM omitted (key mismatches / dropped keys):
+    # smaller batches usually recover them; these are often the most frequent
+    # words, so omitting them poisons every row at apply time.
+    if a.provider != "mock":
+        missing_retry = [w for w in candidates if nfc(w) not in converted]
+        if missing_retry:
+            print(f"retrying {len(missing_retry)} omitted words at batch-size 10...")
+            for i in range(0, len(missing_retry), 10):
+                batch = missing_retry[i : i + 10]
+                for attempt in range(7):
+                    try:
+                        got = llm_convert_words(batch, a.track, model, api_key, base_url)
+                        break
+                    except Exception as e:  # noqa: BLE001
+                        if attempt == 6:
+                            raise
+                        wait = min(60, 5 * 2**attempt)
+                        ra = getattr(getattr(e, "response", None), "headers", {}).get("Retry-After")
+                        if ra and str(ra).isdigit():
+                            wait = max(wait, int(ra))
+                        print(f"retry batch @{i}: {e} -- retry in {wait}s", file=sys.stderr)
+                        time.sleep(wait)
+                converted.update(got)
+                for w in batch:
+                    if nfc(w) not in converted:
+                        continue
+                    conv = normalize_punct(converted[nfc(w)].strip(), a.track)
+                    if not entry_ok(conv, a.track):
+                        n_invalid += 1
+                        continue
+                    e = {"native": w, "converted": conv, "count": counts[w],
+                         "checked": False, "converter": f"{a.provider}:{model}"}
+                    entries.append(e)
+                    fout.write(json.dumps(e, ensure_ascii=False) + "\n")
+                fout.flush()
+    fout.close()
+    missing = [w for w in candidates if nfc(w) not in converted]
     if missing:
         print(f"WARNING: LLM returned no conversion for {len(missing)} words (excluded): {missing[:10]}")
-    entries, n_invalid = [], 0
-    for w in candidates:
-        if w not in converted:
-            continue
-        conv = normalize_punct(converted[w].strip(), a.track)
-        if not entry_ok(conv, a.track):
-            n_invalid += 1
-            continue
-        entries.append({"native": w, "converted": conv, "count": counts[w],
-                        "checked": False, "converter": f"{a.provider}:{model}"})
     if n_invalid:
         print(f"WARNING: excluded {n_invalid} empty/invalid conversions (words will quarantine at apply time)")
-    a.lexicon.parent.mkdir(parents=True, exist_ok=True)
-    a.lexicon.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
     covered = sum(e["count"] for e in entries)
     total = sum(counts.values())
     print(f"lexicon -> {a.lexicon} ({len(entries)} entries, covers {covered}/{total} native tokens = {covered/total*100:.1f}%)")

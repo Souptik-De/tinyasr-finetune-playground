@@ -147,7 +147,7 @@ class Pipeline:
         self.require_key("lexicon review")
         run_cmd([PY, str(SCRIPTS / "review_lexicon.py"), "--track", "bn_latn", "--provider", self.a.provider,
                  "--lexicon", str(self.lexicon), "--output", str(self.lexicon_reviewed),
-                 "--batch-size", "40"])
+                 "--batch-size", "25"])
         return {"lexicon_reviewed": str(self.lexicon_reviewed), "entries": count_lines(self.lexicon_reviewed)}
 
     def do_apply(self):
@@ -273,8 +273,8 @@ def main():
     p.add_argument("--max-videos", type=int, default=0)
     p.add_argument("--max-hours", type=float, default=0.0)
     p.add_argument("--gold-limit", type=int, default=0)
-    p.add_argument("--lexicon-batch", type=int, default=8,
-                   help="Words per LLM call for gpt-oss-120b (rate limits! qwen can use 60)")
+    p.add_argument("--lexicon-batch", type=int, default=60,
+                   help="Words per LLM call (qwen creator default; 120b reviewer uses 25)")
     p.add_argument("--stock-max-cer", type=float, default=0.45)
     p.add_argument("--max-hours-per-speaker", type=float, default=-1.0)
     p.add_argument("--stock-filter", action="store_true",

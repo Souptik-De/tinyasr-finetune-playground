@@ -97,7 +97,7 @@ def main():
                    help="Also LLM-romanize words missing from the lexicon (fair baseline)")
     p.add_argument("--unknown-provider", choices=["groq", "grok", "mock"], default="groq")
     p.add_argument("--unknown-model", default=None,
-                   help="Default qwen/qwen3.8-27b (different LLM from lexicon creator)")
+                   help="Default qwen/qwen3.8-27b (fast; unknown-word helper)")
     a = p.parse_args()
     track = a.track or ("bn_latn" if a.lang == "bn" else "hi_latn" if a.lang == "hi" else "bn_latn")
 
