@@ -74,10 +74,10 @@ on Kaggle: Secrets):
 
 ```powershell
 $env:GROQ_API_KEY = "<your key>"
-$env:GROQ_MODEL = "llama-3.3-70b-versatile"   # default; pin per bulk pricing
+$env:GROQ_MODEL = "openai/gpt-oss-120b"       # default; won live A/B on real YODAS bn
 python finetuning\scripts\llm_convert_labels.py --provider groq --track bn_latn \
   --input finetuning\data\yodas_bn\manifest.jsonl \
-  --output finetuning\data\bn_latn_converted.jsonl --batch-size 25
+  --output finetuning\data\bn_latn_converted.jsonl --batch-size 8
 ```
 
 Grok/xAI works too (`--provider grok`, `XAI_API_KEY`). With no key set the

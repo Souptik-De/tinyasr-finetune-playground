@@ -7,7 +7,9 @@ Output: same rows with "text" replaced by the converted form, plus
 
 Providers (both OpenAI-compatible Chat Completions):
   - groq: https://api.groq.com/openai/v1, key env GROQ_API_KEY,
-    model env GROQ_MODEL (default llama-3.3-70b-versatile).
+    model env GROQ_MODEL (default openai/gpt-oss-120b -- won the live A/B on
+    real YODAS bn segments 2026-12-31 vs qwen/qwen3.8-27b; use --batch-size 5-10
+    for it, Groq free-tier TPM limits hit fast and retries honour Retry-After).
   - grok: https://api.x.ai/v1, key env XAI_API_KEY (or GROK_API_KEY),
     model env GROK_MODEL (default grok-4.3).
 NEVER commit an API key; keys come from the environment / Kaggle Secrets only.
@@ -40,7 +42,7 @@ def read_jsonl(path: Path):
     return rows
 
 
-def llm_convert(texts, track, model, api_key, base_url):
+def llm_convert(texts, track, model, api_key, base_url, max_tokens=8192):
     import requests
 
     prompt = (
@@ -57,11 +59,18 @@ def llm_convert(texts, track, model, api_key, base_url):
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.0,
+            # Reasoning models (gpt-oss-*) spend completion tokens thinking;
+            # too small a cap yields empty/truncated content. Observed live.
+            "max_completion_tokens": max_tokens,
         },
         timeout=180,
     )
     resp.raise_for_status()
-    content = resp.json()["choices"][0]["message"]["content"].strip()
+    content = (resp.json()["choices"][0]["message"].get("content") or "").strip()
+    if not content:
+        raise ValueError(f"LLM returned empty content (finish_reason="
+                         f"{resp.json()['choices'][0].get('finish_reason')!r}); "
+                         f"reduce --batch-size or raise --max-tokens")
     content = content.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
     out = json.loads(content)
     if not isinstance(out, list) or len(out) != len(texts) or not all(isinstance(x, str) for x in out):
@@ -78,6 +87,7 @@ def main():
     p.add_argument("--model", default=None,
                    help="Default: $GROQ_MODEL (groq) or $GROK_MODEL (grok); see module docstring")
     p.add_argument("--batch-size", type=int, default=25)
+    p.add_argument("--max-tokens", type=int, default=8192)
     p.add_argument("--limit", type=int, default=0, help="Only convert first N rows (smoke test)")
     p.add_argument("--resume", action="store_true")
     p.add_argument("--allow-invalid", action="store_true", help="Write rows failing track validation anyway")
@@ -86,7 +96,7 @@ def main():
     if a.provider == "groq":
         api_key = os.environ.get("GROQ_API_KEY")
         base_url = os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
-        model = a.model or os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
+        model = a.model or os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
         key_hint = "set GROQ_API_KEY in the environment (owner provides it after pipeline completion)"
     elif a.provider == "grok":
         api_key = os.environ.get("XAI_API_KEY") or os.environ.get("GROK_API_KEY")
@@ -120,18 +130,27 @@ def main():
             if a.provider == "mock":
                 converted, converter = texts, "mock"
             else:
-                for attempt in range(4):
+                for attempt in range(7):
                     try:
-                        converted = llm_convert(texts, a.track, model, api_key, base_url)
+                        converted = llm_convert(texts, a.track, model, api_key, base_url, a.max_tokens)
                         converter = f"{a.provider}:{model}"
                         break
                     except Exception as e:  # noqa: BLE001 - retry with backoff, then fail loud
-                        if attempt == 3:
+                        if attempt == 6:
                             raise
-                        wait = 2**attempt * 2
+                        wait = min(60, 5 * 2**attempt)
+                        retry_after = getattr(getattr(e, "response", None), "headers", {}).get("Retry-After")
+                        if retry_after and str(retry_after).isdigit():
+                            wait = max(wait, int(retry_after))
                         print(f"batch @{i}: {e} -- retry in {wait}s", file=sys.stderr)
                         time.sleep(wait)
             for row, conv in zip(batch, converted):
+                # Normalise punctuation/diacritics LLMs sometimes leak
+                # (observed with gpt-oss-120b: 'prāy', 'aṭ', danda).
+                conv = conv.strip().replace("।", ".").replace("‌", "")
+                if TRACKS[a.track]["output"] == "latin":
+                    import unicodedata
+                    conv = unicodedata.normalize("NFKD", conv).encode("ascii", "ignore").decode("ascii")
                 ok, reason = validate(conv, a.track)
                 out = {**row, "text": conv.strip(), "source_text": row["text"],
                        "track": a.track, "converter": converter}
