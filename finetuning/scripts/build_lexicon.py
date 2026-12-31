@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Build a word-level conversion lexicon (the preferred label pipeline).
+
+Why not per-sentence LLM conversion: two LLMs disagreed on the spelling of
+89% of converted rows, and per-sentence conversion can silently drop words.
+Instead, Romanize each *unique* native word once, hand-check the most
+frequent 1-2k entries, then apply the lexicon deterministically in code
+(apply_lexicon.py). Unknown words are quarantined, never guessed.
+
+Modes:
+  build (default)  manifest -> word freq -> LLM converts top-N words
+                   -> lexicon.jsonl {native, converted, count, checked}
+  --export-review  lexicon -> TSV (native<TAB>converted<TAB>count) for hand-checking
+  --import-review  edited TSV + base lexicon -> merged lexicon (checked=true)
+
+Numbers (ASCII or Bengali digits) and already-Latin words are pass-through
+and never enter the lexicon: labels keep numbers exactly as the source
+caption has them (the LLM cannot hear the audio).
+Provider groq/grok as in llm_convert_labels.py; --provider mock = identity
+(plumbing test only). Key from environment only.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tracks import TRACKS  # noqa: E402
+
+_EDGE_PUNCT = ".,?!'\"()[]…—-:;।«»"
+_DIGITS = re.compile(r"^[0-9০-৯]+$")
+
+
+def core_word(token: str) -> str:
+    return token.strip(_EDGE_PUNCT)
+
+
+def is_passthrough(word: str) -> bool:
+    return not word or bool(_DIGITS.match(word)) or all(ord(c) < 128 for c in word)
+
+
+def word_frequencies(rows):
+    counts = Counter()
+    for r in rows:
+        for tok in r["text"].split():
+            w = core_word(tok)
+            if not is_passthrough(w):
+                counts[w] += 1
+    return counts
+
+
+def llm_convert_words(words, track, model, api_key, base_url, max_tokens=8192):
+    import requests
+
+    prompt = (
+        f"You romanize/convert single words from speech transcripts. Rules: {TRACKS[track]['rules']}\n\n"
+        "You are given a JSON array of single words. Return ONLY a JSON object mapping "
+        "each input word to its converted form. No explanations, no markdown fences.\n"
+        f"Input: {json.dumps(words, ensure_ascii=False)}"
+    )
+    resp = requests.post(
+        f"{base_url.rstrip('/')}/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={"model": model, "messages": [{"role": "user", "content": prompt}],
+              "temperature": 0.0, "max_completion_tokens": max_tokens},
+        timeout=180,
+    )
+    resp.raise_for_status()
+    content = (resp.json()["choices"][0]["message"].get("content") or "").strip()
+    content = content.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    out = json.loads(content)
+    if not isinstance(out, dict):
+        raise ValueError(f"LLM returned non-object: {content[:300]!r}")
+    return out
+
+
+def provider_setup(provider, model_arg):
+    if provider == "groq":
+        return (os.environ.get("GROQ_API_KEY"),
+                os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
+                model_arg or os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"))
+    if provider == "grok":
+        return (os.environ.get("XAI_API_KEY") or os.environ.get("GROK_API_KEY"),
+                os.environ.get("XAI_BASE_URL", "https://api.x.ai/v1"),
+                model_arg or os.environ.get("GROK_MODEL", "grok-4.3"))
+    return None, None, None
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--track", required=True, choices=sorted(TRACKS))
+    p.add_argument("--manifest", type=Path, help="Native-label JSONL (build mode)")
+    p.add_argument("--lexicon", type=Path, help="lexicon.jsonl (build out / review base)")
+    p.add_argument("--provider", choices=["groq", "grok", "mock"], default="groq")
+    p.add_argument("--model", default=None)
+    p.add_argument("--top-n", type=int, default=4000)
+    p.add_argument("--min-count", type=int, default=2)
+    p.add_argument("--batch-size", type=int, default=60)
+    p.add_argument("--export-review", type=Path, help="Write hand-check TSV to this path")
+    p.add_argument("--review-top", type=int, default=2000)
+    p.add_argument("--import-review", type=Path, help="Edited TSV (native<TAB>converted<TAB>count)")
+    a = p.parse_args()
+
+    if a.export_review:
+        rows = [json.loads(l) for l in a.lexicon.read_text(encoding="utf-8").splitlines() if l.strip()]
+        rows.sort(key=lambda r: -r["count"])
+        with a.export_review.open("w", encoding="utf-8") as f:
+            for r in rows[: a.review_top]:
+                f.write(f"{r['native']}\t{r['converted']}\t{r['count']}\n")
+        print(f"review TSV -> {a.export_review} ({min(a.review_top, len(rows))} words)")
+        return
+
+    if a.import_review:
+        lex = {r["native"]: r for r in
+               (json.loads(l) for l in a.lexicon.read_text(encoding="utf-8").splitlines() if l.strip())}
+        n = 0
+        for line in a.import_review.read_text(encoding="utf-8").splitlines():
+            parts = line.split("\t")
+            if len(parts) < 2 or parts[0] not in lex:
+                continue
+            lex[parts[0]]["converted"] = parts[1].strip()
+            lex[parts[0]]["checked"] = True
+            n += 1
+        out = a.lexicon.with_name(a.lexicon.stem + "_checked.jsonl")
+        out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in lex.values()), encoding="utf-8")
+        print(f"merged {n} hand-checked entries -> {out}")
+        return
+
+    rows = [json.loads(l) for l in a.manifest.read_text(encoding="utf-8").splitlines() if l.strip()]
+    counts = word_frequencies(rows)
+    candidates = [w for w, c in counts.most_common(a.top_n) if c >= a.min_count]
+    print(f"{len(counts)} unique native words; converting top {len(candidates)} (min_count={a.min_count})")
+
+    api_key, base_url, model = provider_setup(a.provider, a.model)
+    if a.provider != "mock" and not api_key:
+        p.error("No API key: set GROQ_API_KEY (or XAI_API_KEY) in the environment. "
+                "Use --provider mock for a plumbing test.")
+
+    converted = {}
+    for i in range(0, len(candidates), a.batch_size):
+        batch = candidates[i : i + a.batch_size]
+        if a.provider == "mock":
+            converted.update({w: w for w in batch})
+        else:
+            for attempt in range(7):
+                try:
+                    converted.update(llm_convert_words(batch, a.track, model, api_key, base_url))
+                    break
+                except Exception as e:  # noqa: BLE001
+                    if attempt == 6:
+                        raise
+                    wait = min(60, 5 * 2**attempt)
+                    ra = getattr(getattr(e, "response", None), "headers", {}).get("Retry-After")
+                    if ra and str(ra).isdigit():
+                        wait = max(wait, int(ra))
+                    print(f"batch @{i}: {e} -- retry in {wait}s", file=sys.stderr)
+                    time.sleep(wait)
+        print(f"{min(i + a.batch_size, len(candidates))}/{len(candidates)} words")
+    missing = [w for w in candidates if w not in converted]
+    if missing:
+        print(f"WARNING: LLM returned no conversion for {len(missing)} words (excluded): {missing[:10]}")
+    entries = [{"native": w, "converted": converted[w].strip(), "count": counts[w],
+                "checked": False, "converter": f"{a.provider}:{model}"}
+               for w in candidates if w in converted]
+    a.lexicon.parent.mkdir(parents=True, exist_ok=True)
+    a.lexicon.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
+    covered = sum(e["count"] for e in entries)
+    total = sum(counts.values())
+    print(f"lexicon -> {a.lexicon} ({len(entries)} entries, covers {covered}/{total} native tokens = {covered/total*100:.1f}%)")
+
+
+if __name__ == "__main__":
+    main()

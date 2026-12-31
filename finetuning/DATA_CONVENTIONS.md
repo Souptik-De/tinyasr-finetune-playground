@@ -39,8 +39,9 @@ follows these rules, the model learns them.
 2. **English words keep standard English spelling**: `office`, `meeting`,
    `phone`, `computer`, `school` — never `ofis`/`miting`.
 3. **Punctuation** `, . ? !` is kept. No danda (`।`) in Romanized text.
-4. **Numbers**: write as digits when read as digits (`2024`), as words when
-   spoken as counts (`dui jon`, `tin taka`).
+4. **Numbers**: keep exactly as the source caption has them (digits stay
+   digits, number-words stay words). The converter cannot hear the audio, so
+   it must never invent a numeric form.
 5. **Sound-to-letter map** (pick one spelling per sound, always):
    - অ → `o`/`a` by pronunciation: `ami` (আমি), `ajke` (আজকে), `kotha` (কথা)
    - আ → `a`: `achi` (আছি), `abar` (আবার)
@@ -50,7 +51,9 @@ follows these rules, the model learns them.
    - ঐ → `oi`: `boishe` (বইসে)
    - ও → `o`: `o` (ও, "he/she"), `koro`
    - ক খ গ ঘ ঙ → `k kh g gh ng`
-   - চ ছ জ ঝ ঞ → `ch chh j jh` (+ `n` for ঞ as in `banyo` only if written so consistently; prefer `ny`)
+   - চ ছ জ ঝ ঞ → `ch ch j jh` (চ and ছ are **both** `ch` — owner decision,
+     matching the glossary's `ache`/`achi`; + `n` for ঞ as in `banyo` only if
+     written so consistently; prefer `ny`)
    - ট ঠ ড ঢ ণ → `t th d dh n` (retroflex written same as dental — spoken Bengali merges most of these)
    - ত থ দ ধ ন → `t th d dh n`
    - প ফ ব ভ ম → `p f b bh m`

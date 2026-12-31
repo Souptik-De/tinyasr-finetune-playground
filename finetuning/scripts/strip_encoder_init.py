@@ -38,11 +38,21 @@ def main():
 
     prefixes = tuple(a.keep_prefixes.split(","))
     state = load_state(a.input)
+    top_level = Counter(k.split(".")[0] for k in state)
+    # Verified against upstream HF headers (2026-12-31):
+    #   bn Zapformer: encoder=538, encoder_embed=14, decoder=8, joiner=8 (574 total)
+    #   hi Zipformer: encoder=761, encoder_embed=16, decoder=8, joiner=8 (795 total)
+    # If a future checkpoint renames modules, fail loud instead of exporting
+    # an empty/wrong init that training would silently start from scratch.
+    if top_level.get("encoder", 0) == 0 or top_level.get("encoder_embed", 0) == 0:
+        raise SystemExit(f"Checkpoint {a.input} has no encoder./encoder_embed. tensors; "
+                         f"top-level modules: {dict(top_level)}. Refusing to strip.")
     kept = {k: v for k, v in state.items() if k.startswith(prefixes)}
     dropped = Counter(k.split(".")[0] for k in state if not k.startswith(prefixes))
     if not kept:
         raise SystemExit(f"No tensors matched prefixes {prefixes} in {a.input}; "
-                         f"top-level modules present: {sorted({k.split('.')[0] for k in state})}")
+                         f"top-level modules present: {dict(top_level)}")
+    print(f"checkpoint tensor census: {dict(top_level)}")
     import torch
     a.output.parent.mkdir(parents=True, exist_ok=True)
     torch.save({"model": kept}, str(a.output))

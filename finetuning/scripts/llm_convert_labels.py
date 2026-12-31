@@ -34,6 +34,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tracks import TRACKS, validate  # noqa: E402
 
 
+# Whitelist-only folding for Latin tracks. Anything non-ASCII that is NOT in
+# this table must fail validation (rejected + reconverted), never be deleted:
+# deleting a whole native word would silently teach the model to skip speech
+# that is present in the audio. Native script characters are deliberately
+# absent from this table.
+_FOLD = {
+    "।": ".", "‌": "", "‍": "", "…": "...", "“": '"', "”": '"',
+    "‘": "'", "’": "'", "–": "-", "—": "-",
+    "ā": "a", "ē": "e", "ī": "i", "ō": "o", "ū": "u", "ȳ": "y",
+    "Ā": "A", "Ē": "E", "Ī": "I", "Ō": "O", "Ū": "U",
+    "ṭ": "t", "ḍ": "d", "ṇ": "n", "ṛ": "r", "ḥ": "h", "ṣ": "s", "ś": "s",
+    "Ṭ": "T", "Ḍ": "D", "Ṇ": "N", "Ṛ": "R", "Ḥ": "H", "Ṣ": "S", "Ś": "S",
+    "ñ": "n", "ü": "u", "ö": "o", "é": "e", "è": "e", "ê": "e",
+    "à": "a", "á": "a", "â": "a", "ä": "a", "ç": "c", "ß": "ss",
+}
+
+
+def normalize_converted(conv: str, track: str) -> str:
+    conv = conv.strip()
+    for src, dst in _FOLD.items():
+        conv = conv.replace(src, dst)
+    return conv
+
+
 def read_jsonl(path: Path):
     rows = []
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -145,13 +169,16 @@ def main():
                         print(f"batch @{i}: {e} -- retry in {wait}s", file=sys.stderr)
                         time.sleep(wait)
             for row, conv in zip(batch, converted):
-                # Normalise punctuation/diacritics LLMs sometimes leak
-                # (observed with gpt-oss-120b: 'prāy', 'aṭ', danda).
-                conv = conv.strip().replace("।", ".").replace("‌", "")
-                if TRACKS[a.track]["output"] == "latin":
-                    import unicodedata
-                    conv = unicodedata.normalize("NFKD", conv).encode("ascii", "ignore").decode("ascii")
+                conv = normalize_converted(conv, a.track)
                 ok, reason = validate(conv, a.track)
+                if ok and TRACKS[a.track]["output"] == "latin":
+                    # A dropped native word can still pass character validation
+                    # (e.g. "ami office jabo" from "ami আজকে office jabo"), so
+                    # also require a plausible word count vs the source.
+                    src_words = len(row["text"].split())
+                    conv_words = len(conv.split())
+                    if conv_words < max(1, src_words - 1):
+                        ok, reason = False, f"word count dropped {src_words}->{conv_words} (unconverted words deleted?)"
                 out = {**row, "text": conv.strip(), "source_text": row["text"],
                        "track": a.track, "converter": converter}
                 if ok or a.allow_invalid:

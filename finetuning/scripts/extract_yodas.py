@@ -47,7 +47,67 @@ def native_share(text, track_hint_range):
     return sum(1 for c in letters if lo <= c <= hi) / len(letters)
 
 
-def build_segments(lang, shard, max_videos, min_dur, max_dur, min_words):
+def _units_from_caption(seg):
+    """One caption segment -> unit(s). Segments >15 s are split at word
+    timestamps (words[] carry ms offsets relative to the segment start)."""
+    text = (seg.get("text") or "").strip()
+    start = float(seg.get("start", 0)) / 1000.0
+    dur = float(seg.get("duration", 0)) / 1000.0
+    if not text or _BRACKETED.search(text):
+        return []
+    words = seg.get("words") or []
+    if dur <= 15 or not words:
+        return [{"start": start, "duration": dur, "text": text}]
+    units, chunk, chunk_start_t = [], [], None
+    prev_t = 0
+    for w in words:
+        t = float(w.get("t", prev_t))
+        if chunk_start_t is None:
+            chunk_start_t = t
+        if chunk and t - chunk_start_t > 10_000:
+            units.append({
+                "start": start + chunk_start_t / 1000.0,
+                "duration": max(0.3, (t - chunk_start_t) / 1000.0),
+                "text": " ".join(chunk),
+            })
+            chunk, chunk_start_t = [], t
+        chunk.append(w.get("w", ""))
+        prev_t = t
+    if chunk:
+        units.append({
+            "start": start + (chunk_start_t or 0) / 1000.0,
+            "duration": max(0.3, dur - (chunk_start_t or 0) / 1000.0),
+            "text": " ".join(chunk),
+        })
+    return [u for u in units if u["text"].strip()]
+
+
+def make_phrases(segs):
+    """Merge caption units into complete phrases of ~5-15 s instead of the
+    raw caption fragments (often cut mid-sentence). A phrase ends when it
+    reaches >=5 s and (next unit is >0.8 s away, or it is already >=12 s)."""
+    units = []
+    for s in segs:
+        units.extend(_units_from_caption(s))
+    units.sort(key=lambda u: u["start"])
+    phrases, cur = [], []
+    for i, u in enumerate(units):
+        cur.append(u)
+        acc_start = cur[0]["start"]
+        acc_end = cur[-1]["start"] + cur[-1]["duration"]
+        acc_dur = acc_end - acc_start
+        nxt = units[i + 1] if i + 1 < len(units) else None
+        gap = (nxt["start"] - acc_end) if nxt else 99.0
+        if acc_dur >= 12 or (acc_dur >= 5 and gap > 0.8) or nxt is None:
+            phrases.append({
+                "start": acc_start, "duration": acc_dur,
+                "text": " ".join(x["text"] for x in cur),
+            })
+            cur = []
+    return phrases
+
+
+def build_segments(lang, shard, max_videos, min_dur, max_dur, min_words, resegment=True):
     import pandas as pd
     import requests
 
@@ -69,11 +129,19 @@ def build_segments(lang, shard, max_videos, min_dur, max_dur, min_words):
             segs = json.loads(rec["transcript"])
         except Exception:
             continue
+        # Re-segment into ~5-15 s phrases (default), or use raw caption
+        # segments with --no-resegment.
+        if resegment:
+            units = make_phrases(segs)
+        else:
+            units = [{"start": float(s.get("start", 0)) / 1000.0,
+                      "duration": float(s.get("duration", 0)) / 1000.0,
+                      "text": (s.get("text") or "").strip()} for s in segs]
         kept_for_video = []
-        for i, s in enumerate(segs):
-            text = (s.get("text") or "").strip()
-            dur = float(s.get("duration", 0)) / 1000.0
-            start = float(s.get("start", 0)) / 1000.0
+        for i, s in enumerate(units):
+            text = s["text"]
+            dur = s["duration"]
+            start = s["start"]
             words = len(text.split())
             if not (min_dur <= dur <= max_dur) or words < min_words:
                 continue
@@ -92,10 +160,17 @@ def build_segments(lang, shard, max_videos, min_dur, max_dur, min_words):
     return rows
 
 
-def cut_segment(webm_path: Path, start: float, dur: float, out_wav: Path):
+def decode_video_to_wav(webm_path: Path, wav_path: Path):
+    """Decode a whole video once to 16 kHz mono WAV.
+
+    Per-segment `ffmpeg -ss` *before* -i seeks to the nearest keyframe on
+    WebM/Opus and misaligns slices by seconds (verified live: stock model
+    recognised words from neighbouring captions). Decoding once and slicing
+    by sample offset is both accurate and faster for many segments/video.
+    """
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-ss", str(start), "-t", str(dur),
-         "-i", str(webm_path), "-ac", "1", "-ar", "16000", str(out_wav)],
+        ["ffmpeg", "-v", "error", "-y", "-i", str(webm_path),
+         "-ac", "1", "-ar", "16000", str(wav_path)],
         check=True,
     )
 
@@ -134,16 +209,23 @@ def extract_audio(segments, out_dir: Path, lang, shard, tar_file=None, max_hours
                 with tempfile.NamedTemporaryFile(suffix=".webm", delete=False) as tmp:
                     tmp.write(f.read())
                     tmp_path = Path(tmp.name)
+                wav_tmp = tmp_path.with_suffix(".wav")
                 try:
+                    decode_video_to_wav(tmp_path, wav_tmp)
+                    import soundfile as sf
+                    samples, rate = sf.read(str(wav_tmp), dtype="float32", always_2d=True)
+                    samples = samples.mean(axis=1)
+                    assert rate == 16000, rate
                     for s in by_video[vid]:
                         if s["id"] in done:
                             continue
                         out_wav = out_dir / "audio" / f"{s['id']}.wav"
-                        try:
-                            cut_segment(tmp_path, s["start"], s["duration"], out_wav)
-                        except subprocess.CalledProcessError as e:
-                            print(f"skip {s['id']}: ffmpeg failed", file=sys.stderr)
+                        i0 = int(round(s["start"] * rate))
+                        i1 = int(round((s["start"] + s["duration"]) * rate))
+                        if i0 >= len(samples):
+                            print(f"skip {s['id']}: start beyond decoded audio", file=sys.stderr)
                             continue
+                        sf.write(str(out_wav), samples[i0:i1], rate, subtype="PCM_16")
                         hours += s["duration"]
                         fout.write(json.dumps(
                             {"id": s["id"], "audio": f"audio/{s['id']}.wav",
@@ -151,8 +233,11 @@ def extract_audio(segments, out_dir: Path, lang, shard, tar_file=None, max_hours
                         fout.flush()
                         print(f"{s['id']} ({hours/3600:.2f} h) {s['text'][:60]}")
                     wanted.discard(vid)
+                except Exception as e:  # noqa: BLE001
+                    print(f"skip video {vid}: decode/slice failed: {e}", file=sys.stderr)
                 finally:
                     tmp_path.unlink(missing_ok=True)
+                    wav_tmp.unlink(missing_ok=True)
                 if not wanted or (max_hours and hours / 3600 >= max_hours):
                     break
     finally:
@@ -174,6 +259,8 @@ def main():
     p.add_argument("--min-duration", type=float, default=0.8)
     p.add_argument("--max-duration", type=float, default=30.0)
     p.add_argument("--min-words", type=int, default=3)
+    p.add_argument("--resegment", action=argparse.BooleanOptionalAction, default=True,
+                   help="Merge caption fragments into ~5-15s phrases using word timestamps (default on)")
     p.add_argument("--segments-file", type=Path, help="Reuse an existing segments.jsonl (skip metadata download)")
     p.add_argument("--tar-file", type=Path, help="Local tar instead of streaming from HF (testing/small shards)")
     p.add_argument("--metadata-only", action="store_true")
@@ -183,7 +270,7 @@ def main():
     if a.segments_file:
         segments = [json.loads(l) for l in a.segments_file.read_text(encoding="utf-8").splitlines() if l.strip()]
     else:
-        segments = build_segments(a.lang, a.shard, a.max_videos, a.min_duration, a.max_duration, a.min_words)
+        segments = build_segments(a.lang, a.shard, a.max_videos, a.min_duration, a.max_duration, a.min_words, a.resegment)
         seg_path = a.out_dir / "segments.jsonl"
         seg_path.write_text("".join(json.dumps(s, ensure_ascii=False) + "\n" for s in segments), encoding="utf-8")
         total_h = sum(s["duration"] for s in segments) / 3600

@@ -29,15 +29,36 @@ fragments, single-word segments, applause markers and auto-caption errors.
 non-speech, and segments whose native-script letter share is <40%.
 Convert-then-validate in the conversion step drops more.
 
+Pipeline quality steps (owner review):
+
+- **Re-segmentation:** captions are merged/split using word timestamps into
+  complete ~5–15 s phrases (`extract_yodas.py --resegment`, default on)
+  instead of raw mid-sentence fragments.
+- **Stock-model filter:** `filter_by_stock.py` runs stock `bn`/`hi` on each
+  clip and drops clips whose caption CER vs the stock hypothesis is high
+  (misaligned, wrong-language, or music captions).
+- **Per-video hour cap:** YODAS metadata in this release has **no channel
+  column** (verified: columns are id/shard/transcript/…), so grouping is by
+  video and `prepare_dataset.py --max-hours-per-speaker` caps any one
+  video/speaker's dominance.
+- **Hand-checked test:** the test split comes only from a gold manifest
+  (`gold_review.py` export → human edit → import →
+  `prepare_dataset.py --gold-test-manifest`). LLM-labelled silver data is
+  train/valid only — never its own exam.
+
 ## Conversion to Track-B labels (LLM)
 
 Existing YODAS transcripts are native script. For `bn_latn` / `hi_latn` /
-`bn_mix` / `hi_mix` we rewrite each segment transcript with an LLM (Groq
-primary; Grok/xAI also supported) under the rules in
-`DATA_CONVENTIONS.md` — including the key rule that English-origin words
-get standard English spelling. Output is
-machine-checked per track (`tracks.validate`); failures are quarantined in
-`<output>.rejected.jsonl`, never silently trained on.
+`bn_mix` / `hi_mix` labels are produced by a **word lexicon** (owner
+decision): an LLM (Groq `openai/gpt-oss-120b` primary; Grok/xAI also
+supported) converts each unique native word once under
+`DATA_CONVENTIONS.md` rules — including standard English spelling for
+English-origin words — a human hand-checks the top 1–2k words, and
+`apply_lexicon.py` then converts deterministically, quarantining unknown
+words. (Per-sentence LLM conversion in `llm_convert_labels.py` remains as a
+legacy mode; its folding is now whitelist-only so unconverted words are
+rejected, never deleted.) Output is machine-checked per track
+(`tracks.validate`); failures are quarantined, never silently trained on.
 
 Honesty note: LLM-converted labels are *silver*, not gold. The spelling
 ceiling of `bn_latn`/`hi_latn` models trained on them is the LLM's
