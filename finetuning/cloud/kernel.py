@@ -116,11 +116,23 @@ def main():
         print("k2 not importable yet -- attempting wheel install matching installed torch:")
         run([sys.executable, "-m", "pip", "install", "k2", "-f", "https://k2-fsa.github.io/k2/cuda.html"], check=False)
 
+    # Strip literal "<unk>" tokens from YODAS captions so SentencePiece doesn't
+    # parse them as unk_id=0 during train_tokenizer.py's zero-unknown check.
+    clean_prep = WORK / "prepared_clean"
+    clean_prep.mkdir(parents=True, exist_ok=True)
+    if not (clean_prep / "audio").exists():
+        (clean_prep / "audio").symlink_to(prepared / "audio", target_is_directory=True)
+    for fn in ("transcripts_train.txt", "train.jsonl", "valid.jsonl", "test.jsonl"):
+        src = prepared / fn
+        if src.exists():
+            txt = src.read_text(encoding="utf-8").replace("<unk>", "")
+            (clean_prep / fn).write_text(txt, encoding="utf-8")
+
     print("=== tokenizer + recipe (size %s) ===" % TOK_SIZE)
     tok_dir = WORK / "tok" / "bn_latn"
     if not (tok_dir / "bn/tokenizer.model").exists():
         run([sys.executable, str(train_dir / "train_tokenizer.py"),
-             "--text", str(prepared / "transcripts_train.txt"),
+             "--text", str(clean_prep / "transcripts_train.txt"),
              "--output-dir", str(tok_dir / "bn"), "--size", str(TOK_SIZE)])
     recipe = json.loads((train_dir / "recipes/zapformer_c6.json").read_text())
     recipe["tokenizer_size"] = TOK_SIZE
@@ -131,10 +143,10 @@ def main():
     data_dir = WORK / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
     if not (data_dir / "train.jsonl.gz").exists():
-        run([sys.executable, str(train_dir / "prepare_cuts.py"), "--input", str(prepared / "train.jsonl"),
+        run([sys.executable, str(train_dir / "prepare_cuts.py"), "--input", str(clean_prep / "train.jsonl"),
              "--lang", "bn", "--out-cuts", str(data_dir / "train.jsonl.gz"), "--out-mix", str(data_dir / "mix.json")])
     if not (data_dir / "valid.jsonl.gz").exists():
-        run([sys.executable, str(train_dir / "prepare_cuts.py"), "--input", str(prepared / "valid.jsonl"),
+        run([sys.executable, str(train_dir / "prepare_cuts.py"), "--input", str(clean_prep / "valid.jsonl"),
              "--lang", "bn", "--out-cuts", str(data_dir / "valid.jsonl.gz")])
 
     print("=== encoder-only init (asserted census) ===")
