@@ -190,6 +190,17 @@ def main():
     if not (data_dir / "valid.jsonl.gz").exists():
         run([sys.executable, str(train_dir / "prepare_cuts.py"), "--input", str(clean_prep / "valid.jsonl"),
              "--lang", "bn", "--out-cuts", str(data_dir / "valid.jsonl.gz")])
+    # Upstream trainer calls lhotse CutSet.mux(), which asserts >=2 sources.
+    # Our mix has one manifest, so register an identical copy as a second
+    # 0.5-weight source (same data,_mux sampling unaffected in expectation).
+    mix_path = data_dir / "mix.json"
+    train_cuts = data_dir / "train.jsonl.gz"
+    train_cuts_b = data_dir / "train_b.jsonl.gz"
+    if train_cuts.exists() and not train_cuts_b.exists():
+        shutil.copy(train_cuts, train_cuts_b)
+    if train_cuts.exists():
+        mix_path.write_text(json.dumps({str(train_cuts.resolve()): 0.5,
+                                        str(train_cuts_b.resolve()): 0.5}, indent=2) + "\n")
 
     print("=== encoder-only init (asserted census) ===")
     from safetensors.torch import load_file
