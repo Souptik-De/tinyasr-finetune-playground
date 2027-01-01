@@ -46,7 +46,9 @@ MAX_DURATION = os.environ.get("MAX_DURATION", "600")
 DRY_RUN = os.environ.get("DRY_RUN", "") == "1"
 
 
-def run(cmd, env=None, check=True, cwd=None):
+def run(cmd, env=None, check=True, cwd=None, shell=None):
+    # `shell` accepted for call-site compatibility; string commands always
+    # run via shell, list commands never do.
     print("+", " ".join(str(c) for c in (cmd if isinstance(cmd, list) else [cmd])), flush=True)
     r = subprocess.run(cmd, shell=isinstance(cmd, str), env=env, cwd=cwd,
                        text=True, capture_output=True)
@@ -171,6 +173,7 @@ def main():
            "MIX_JSON": str(data_dir / "mix.json"), "DEV_CUTS": str(data_dir / "valid.jsonl.gz"),
            "MODEL_LANGS": "bn", "GPUS": "0", "CONFIG": str(recipe_path),
            "START_STEP": "1000", "END_STEP": str(end_step), "COOLDOWN_STEPS": str(cooldown),
+           "V5_TOK_SIZE": str(TOK_SIZE),
            "ICEFALL_ROOT": str(WORK / "icefall")}
     run(f"bash {train_dir / 'finetune.sh'} --partial-init --dry-run --lr-scale {LR_SCALE} --max-duration {MAX_DURATION}",
         env=env, shell=True)
@@ -199,12 +202,12 @@ def main():
     float_tzf = exports / "bn_latn_float.tzf"
     if soup_pt.exists() and not float_tzf.exists():
         run([sys.executable, str(train_dir / "export_tzf_zapformer.py"), str(soup_pt),
-             str(tok_dir), str(float_tzf), "--int4", "0", "--int8", "0"],
-            env={**os.environ, "V5_LANGS": "bn"})
+             str(tok_dir), str(float_tzf), "--int4", "0", "--int8", "0", "--tok-size", str(TOK_SIZE)],
+            env={**os.environ, "V5_LANGS": "bn", "V5_TOK_SIZE": str(TOK_SIZE)})
     print("exports:", list(exports.iterdir()))
 
     print("=== scoring float + INT4 on gold test ===")
-    scores = score_models(prepared, exports)
+    scores = score_models(clean_prep if (clean_prep / "test.jsonl").exists() else prepared, exports)
     (WORK / "scores.json").write_text(json.dumps(scores, indent=2))
     print("SCORES:", json.dumps(scores, indent=2))
 
@@ -279,16 +282,25 @@ def score_models(prepared, exports):
             job = lib.tinyasr_file_new(model, b"bn", 4, err, len(err))
             if not job:
                 continue
-            lib.tinyasr_file_push(job, mono.ctypes.data_as(C.POINTER(C.c_float)), len(mono))
-            lib.tinyasr_file_finish(job)
             parts = []
-            while True:
-                raw = lib.tinyasr_file_next(job)
-                if not raw:
-                    break
-                for chunk in json.loads(raw.decode()):
-                    if chunk.get("text") not in ("\n", "\n\n"):
-                        parts.append(chunk["text"])
+
+            def drain():
+                while True:
+                    raw = lib.tinyasr_file_next(job)
+                    if not raw:
+                        break
+                    for chunk in json.loads(raw.decode()):
+                        if chunk.get("text") not in ("\n", "\n\n"):
+                            parts.append(chunk["text"])
+
+            # Push in 5s chunks like app.py (streaming API expectation).
+            step = 16000 * 5
+            for i in range(0, len(mono), step):
+                part = mono[i:i + step]
+                lib.tinyasr_file_push(job, part.ctypes.data_as(C.POINTER(C.c_float)), len(part))
+                drain()
+            lib.tinyasr_file_finish(job)
+            drain()
             lib.tinyasr_file_free(job)
             dists.append(cer(row["text"], " ".join(parts)))
         lib.tinyasr_free(model)
