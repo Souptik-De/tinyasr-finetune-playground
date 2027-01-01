@@ -42,7 +42,7 @@ UPSTREAM = WORK / "upstream"
 EXP = WORK / "exp" / "bn_latn_float"
 TOK_SIZE = int(os.environ.get("TOK_SIZE", "500"))
 LR_SCALE = os.environ.get("LR_SCALE", "0.3")
-MAX_DURATION = os.environ.get("MAX_DURATION", "600")
+MAX_DURATION = os.environ.get("MAX_DURATION", "240")  # 600 OOMs on Kaggle T4 16GB (observed v12)
 DRY_RUN = os.environ.get("DRY_RUN", "") == "1"
 
 
@@ -120,8 +120,9 @@ def main():
                 row = json.loads(line)
                 tot += sf.info(str(prepared / row["audio"])).duration
         train_hours = tot / 3600
-    steps = int(round(6 * train_hours * 30))
-    steps = max(800, min(12000, steps))
+    # ~30 epochs regardless of batch duration: steps * max_duration ~= 30 * train_seconds.
+    steps = int(round(30 * train_hours * 3600 / int(MAX_DURATION)))
+    steps = max(800, min(20000, steps))
     if os.environ.get("STEPS_OVERRIDE"):
         steps = int(os.environ["STEPS_OVERRIDE"])
     end_step = 1000 + steps
@@ -231,6 +232,7 @@ def main():
            "MODEL_LANGS": "bn", "GPUS": "0", "CONFIG": str(recipe_path),
            "START_STEP": "1000", "END_STEP": str(end_step), "COOLDOWN_STEPS": str(cooldown),
            "V5_TOK_SIZE": str(TOK_SIZE),
+           "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
            "ICEFALL_ROOT": str(WORK / "icefall")}
     run(f"bash {train_dir / 'finetune.sh'} --partial-init --dry-run --lr-scale {LR_SCALE} --max-duration {MAX_DURATION}",
         env=env, shell=True)
