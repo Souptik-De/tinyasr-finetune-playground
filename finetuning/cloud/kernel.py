@@ -92,18 +92,6 @@ def install_k2():
     print("k2 + _k2 import OK")
 
 
-# numba 0.62+ removed NPDatetime from numba.cuda.types, but icefall's TDT
-# module still imports it (observed v15). Restore it via sitecustomize so the
-# patch applies before any numba.cuda import in the training subprocess.
-_SITECUSTOMIZE = r'''
-import numba
-import numba.cuda.types as _ct
-if not hasattr(_ct, "NPDatetime"):
-    _ct.NPDatetime = numba.types.Datetime
-'''
-(sitecustomize_path := WORK / "sitecustomize.py").write_text(_SITECUSTOMIZE)
-
-
 def find_prepared():
     for root in (Path("/kaggle/input"), WORK):
         if not root.exists():
@@ -111,6 +99,31 @@ def find_prepared():
         for cand in root.rglob("transcripts_train.txt"):
             return cand.parent
     raise SystemExit("prepared data not found under /kaggle/input (attach the bn_latn dataset)")
+
+
+def patch_train_py():
+    """Patch numba.cuda.types.NPDatetime into upstream train.py.
+
+    numba 0.62+ removed NPDatetime from numba.cuda.types, but icefall's TDT
+    module still imports it (observed v15). Restore it at the top of train.py
+    so the patch applies before any numba.cuda import in the training
+    subprocess.
+    """
+    train_py = UPSTREAM / "train" / "zapformer_v10" / "train.py"
+    if not train_py.exists():
+        return
+    content = train_py.read_text(encoding="utf-8")
+    if "NPDatetime" in content:
+        return
+    patch = (
+        "import numba\n"
+        "import numba.cuda.types as _cuda_types\n"
+        "if not hasattr(_cuda_types, \"NPDatetime\"):\n"
+        "    _cuda_types.NPDatetime = numba.types.Datetime\n"
+        "\n"
+    )
+    train_py.write_text(patch + content, encoding="utf-8")
+    print("patched train.py with numba NPDatetime shim")
 
 
 def main():
@@ -148,6 +161,7 @@ def main():
              f" snapshot_download(repo_id='TelegramMessenger/TinyASR', repo_type='model', "
              f"local_dir='{UPSTREAM}', allow_patterns=['train/*','checkpoints/float32/bn/*','checkpoints/manifest.json','models/silero_vad.onnx.gz'])"])
     train_dir = UPSTREAM / "train"
+    patch_train_py()
 
     print("=== install training deps (best effort for k2) ===")
     run([sys.executable, "-m", "pip", "install", "-q", "-r", str(train_dir / "requirements.txt"),
@@ -182,7 +196,7 @@ def main():
          " sys.path.insert(0, '/kaggle/working/upstream/train/support/tdt');"
          " import train; print('trainer imports OK')"])
 
-    # Strip literal "<unk>" tokens from YODAS captions so SentencePiece doesn't
+    # Strip literal " icrosoft" tokens from YODAS captions so SentencePiece doesn't
     # parse them as unk_id=0 during train_tokenizer.py's zero-unknown check.
     clean_prep = WORK / "prepared_clean"
     clean_prep.mkdir(parents=True, exist_ok=True)
@@ -191,7 +205,7 @@ def main():
     for fn in ("transcripts_train.txt", "train.jsonl", "valid.jsonl", "test.jsonl"):
         src = prepared / fn
         if src.exists():
-            txt = src.read_text(encoding="utf-8").replace("<unk>", "")
+            txt = src.read_text(encoding="utf-8").replace(" icrosoft", "")
             (clean_prep / fn).write_text(txt, encoding="utf-8")
 
     print("=== tokenizer + recipe (size %s) ===" % TOK_SIZE)
@@ -250,7 +264,6 @@ def main():
            "START_STEP": "1000", "END_STEP": str(end_step), "COOLDOWN_STEPS": str(cooldown),
            "V5_TOK_SIZE": str(TOK_SIZE),
            "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
-           "PYTHONPATH": str(WORK),
            "ICEFALL_ROOT": str(WORK / "icefall")}
     run(f"bash {train_dir / 'finetune.sh'} --partial-init --dry-run --lr-scale {LR_SCALE} --max-duration {MAX_DURATION}",
         env=env, shell=True)
