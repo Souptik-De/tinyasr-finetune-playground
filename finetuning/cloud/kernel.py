@@ -204,7 +204,7 @@ def main():
     for fn in ("transcripts_train.txt", "train.jsonl", "valid.jsonl", "test.jsonl"):
         src = prepared / fn
         if src.exists():
-            txt = src.read_text(encoding="utf-8").replace("icrosoft", "")
+            txt = re.sub(r"\s*icrosoft", "", src.read_text(encoding="utf-8"))
             (clean_prep / fn).write_text(txt, encoding="utf-8")
 
     print("=== tokenizer + recipe (size %s) ===" % TOK_SIZE)
