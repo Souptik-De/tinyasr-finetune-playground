@@ -143,7 +143,12 @@ def main():
         run(["git", "clone", "--depth", "1", "https://github.com/k2-fsa/icefall.git", str(WORK / "icefall")], check=False)
     if (WORK / "icefall").exists():
         run([sys.executable, "-m", "pip", "install", "-q", "-e", str(WORK / "icefall"), "--no-deps"], check=False)
+        # icefall's import chain needs these (kaldialign via icefall.utils);
+        # --no-deps above skips them, so install the runtime subset explicitly.
+        run([sys.executable, "-m", "pip", "install", "-q", "kaldialign", "kaldifst", "kaldilm",
+             "kaldi-decoder", "num2words", "typeguard", "dill", "onnx", "onnxruntime"], check=False)
     install_k2()
+    run([sys.executable, "-c", "import icefall, k2, _k2; print('icefall+k2 imports OK')"])
 
     # Strip literal "<unk>" tokens from YODAS captions so SentencePiece doesn't
     # parse them as unk_id=0 during train_tokenizer.py's zero-unknown check.
