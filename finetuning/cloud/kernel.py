@@ -233,6 +233,7 @@ def main():
            "START_STEP": "1000", "END_STEP": str(end_step), "COOLDOWN_STEPS": str(cooldown),
            "V5_TOK_SIZE": str(TOK_SIZE),
            "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+           "NUMBA_DISABLE_CUDA": "1",  # Kaggle CUDA 13.0: numba nvJitLink incompatible (v13)
            "ICEFALL_ROOT": str(WORK / "icefall")}
     run(f"bash {train_dir / 'finetune.sh'} --partial-init --dry-run --lr-scale {LR_SCALE} --max-duration {MAX_DURATION}",
         env=env, shell=True)
