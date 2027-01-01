@@ -146,9 +146,17 @@ def main():
         # icefall's import chain needs these (kaldialign via icefall.utils);
         # --no-deps above skips them, so install the runtime subset explicitly.
         run([sys.executable, "-m", "pip", "install", "-q", "kaldialign", "kaldifst", "kaldilm",
-             "kaldi-decoder", "num2words", "typeguard", "dill", "onnx", "onnxruntime"], check=False)
+             "kaldi-decoder", "num2words", "typeguard", "dill", "onnx", "onnxruntime",
+             "pypinyin==0.50.0"], check=False)
     install_k2()
     run([sys.executable, "-c", "import icefall, k2, _k2; print('icefall+k2 imports OK')"])
+    # Fail-fast: import the actual trainer module now (not 15 min in, after
+    # tokenizer/cuts). train.py is import-safe (main guarded by __main__).
+    run([sys.executable, "-c",
+         "import sys; sys.path.insert(0, '/kaggle/working/upstream/train/zapformer_v10');"
+         " sys.path.insert(0, '/kaggle/working/upstream/train/support');"
+         " sys.path.insert(0, '/kaggle/working/upstream/train/support/tdt');"
+         " import train; print('trainer imports OK')"])
 
     # Strip literal "<unk>" tokens from YODAS captions so SentencePiece doesn't
     # parse them as unk_id=0 during train_tokenizer.py's zero-unknown check.
