@@ -142,7 +142,9 @@ def main():
     # Upstream trainer checkpointing uses lhotse 1.x sampler semantics;
     # lhotse 2.x removed replay-based restore and crashes in
     # DynamicBucketingSampler.state_dict() (observed v10). Pin last 1.x.
-    run([sys.executable, "-m", "pip", "install", "-q", "--force-reinstall", "lhotse==1.33.0"], check=False)
+    # --no-deps is essential: lhotse's deps otherwise upgrade torch to a
+    # version with no matching precompiled k2 wheel (observed 2.16).
+    run([sys.executable, "-m", "pip", "install", "-q", "--force-reinstall", "--no-deps", "lhotse==1.33.0"], check=False)
     if not (WORK / "icefall").exists():
         run(["git", "clone", "--depth", "1", "https://github.com/k2-fsa/icefall.git", str(WORK / "icefall")], check=False)
     if (WORK / "icefall").exists():
