@@ -139,6 +139,10 @@ def main():
     print("=== install training deps (best effort for k2) ===")
     run([sys.executable, "-m", "pip", "install", "-q", "-r", str(train_dir / "requirements.txt"),
          "huggingface_hub", "sentencepiece", "safetensors"], check=False)
+    # Upstream trainer checkpointing uses lhotse 1.x sampler semantics;
+    # lhotse 2.x removed replay-based restore and crashes in
+    # DynamicBucketingSampler.state_dict() (observed v10). Pin last 1.x.
+    run([sys.executable, "-m", "pip", "install", "-q", "--force-reinstall", "lhotse==1.33.0"], check=False)
     if not (WORK / "icefall").exists():
         run(["git", "clone", "--depth", "1", "https://github.com/k2-fsa/icefall.git", str(WORK / "icefall")], check=False)
     if (WORK / "icefall").exists():
@@ -192,7 +196,7 @@ def main():
              "--lang", "bn", "--out-cuts", str(data_dir / "valid.jsonl.gz")])
     # Upstream trainer calls lhotse CutSet.mux(), which asserts >=2 sources.
     # Our mix has one manifest, so register an identical copy as a second
-    # 0.5-weight source (same data,_mux sampling unaffected in expectation).
+    # 0.5-weight source (same data; mux sampling unaffected in expectation).
     mix_path = data_dir / "mix.json"
     train_cuts = data_dir / "train.jsonl.gz"
     train_cuts_b = data_dir / "train_b.jsonl.gz"
