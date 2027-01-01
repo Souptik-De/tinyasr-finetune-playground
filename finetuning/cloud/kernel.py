@@ -204,7 +204,12 @@ def main():
     for fn in ("transcripts_train.txt", "train.jsonl", "valid.jsonl", "test.jsonl"):
         src = prepared / fn
         if src.exists():
-            txt = re.sub(r"\s*icrosoft", "", src.read_text(encoding="utf-8"))
+            txt = src.read_text(encoding="utf-8")
+            # Remove known problematic token "icrosoft" (with/without leading space)
+            txt = re.sub(r"\s*icrosoft", "", txt)
+            # Strip any remaining characters outside ASCII printable, Bengali,
+            # and whitespace — these would otherwise produce unknown tokens.
+            txt = re.sub(r"[^\x09-\x0d\x20-\x7e\u0980-\u09ff]", "", txt)
             (clean_prep / fn).write_text(txt, encoding="utf-8")
 
     print("=== tokenizer + recipe (size %s) ===" % TOK_SIZE)
