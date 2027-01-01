@@ -146,6 +146,11 @@ def main():
     # --no-deps is essential: lhotse's deps otherwise upgrade torch to a
     # version with no matching precompiled k2 wheel (observed 2.16).
     run([sys.executable, "-m", "pip", "install", "-q", "--force-reinstall", "--no-deps", "lhotse==1.33.0"], check=False)
+    # numba bundled nvJitLink is incompatible with Kaggle CUDA 13.0 (observed
+    # v13/v14: ERROR_INTERNAL in nvvmAddNVVMContainerToProgram). Upgrade numba
+    # to >=0.62 which supports CUDA 13.
+    run([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "numba>=0.62"], check=False)
+    run([sys.executable, "-c", "import numba; print('numba', numba.__version__)"])
     if not (WORK / "icefall").exists():
         run(["git", "clone", "--depth", "1", "https://github.com/k2-fsa/icefall.git", str(WORK / "icefall")], check=False)
     if (WORK / "icefall").exists():
@@ -233,7 +238,6 @@ def main():
            "START_STEP": "1000", "END_STEP": str(end_step), "COOLDOWN_STEPS": str(cooldown),
            "V5_TOK_SIZE": str(TOK_SIZE),
            "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
-           "NUMBA_DISABLE_CUDA": "1",  # Kaggle CUDA 13.0: numba nvJitLink incompatible (v13)
            "ICEFALL_ROOT": str(WORK / "icefall")}
     run(f"bash {train_dir / 'finetune.sh'} --partial-init --dry-run --lr-scale {LR_SCALE} --max-duration {MAX_DURATION}",
         env=env, shell=True)
