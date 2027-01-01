@@ -92,6 +92,18 @@ def install_k2():
     print("k2 + _k2 import OK")
 
 
+# numba 0.62+ removed NPDatetime from numba.cuda.types, but icefall's TDT
+# module still imports it (observed v15). Restore it via sitecustomize so the
+# patch applies before any numba.cuda import in the training subprocess.
+_SITECUSTOMIZE = r'''
+import numba
+import numba.cuda.types as _ct
+if not hasattr(_ct, "NPDatetime"):
+    _ct.NPDatetime = numba.types.Datetime
+'''
+(sitecustomize_path := WORK / "sitecustomize.py").write_text(_SITECUSTOMIZE)
+
+
 def find_prepared():
     for root in (Path("/kaggle/input"), WORK):
         if not root.exists():
@@ -238,6 +250,7 @@ def main():
            "START_STEP": "1000", "END_STEP": str(end_step), "COOLDOWN_STEPS": str(cooldown),
            "V5_TOK_SIZE": str(TOK_SIZE),
            "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+           "PYTHONPATH": str(WORK),
            "ICEFALL_ROOT": str(WORK / "icefall")}
     run(f"bash {train_dir / 'finetune.sh'} --partial-init --dry-run --lr-scale {LR_SCALE} --max-duration {MAX_DURATION}",
         env=env, shell=True)
