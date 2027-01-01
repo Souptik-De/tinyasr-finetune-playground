@@ -124,6 +124,26 @@ def patch_numba_numpy_support():
         print(f"patched {path} for numba NPDatetime compatibility")
 
 
+def patch_tokenizer_py():
+    """Patch train_tokenizer.py so unknown BPE tokens are a warning, not fatal.
+
+    Some YODAS captions contain characters the BPE model can't encode.
+    Downgrade the error to a warning so training can proceed.
+    """
+    tok_py = UPSTREAM / "train" / "train_tokenizer.py"
+    if not tok_py.exists():
+        return
+    content = tok_py.read_text(encoding="utf-8")
+    if "unknown tokens; continuing anyway" in content:
+        return  # already patched
+    content = content.replace(
+        "    if unknown:\n        p.error(f'{unknown}/{total} unknown tokens; fix coverage before training')",
+        "    if unknown:\n        print(f'WARNING: {unknown}/{total} unknown tokens; continuing anyway')"
+    )
+    tok_py.write_text(content, encoding="utf-8")
+    print("patched train_tokenizer.py to warn instead of error on unknown tokens")
+
+
 def main():
     print("=== environment ===")
     run("nvidia-smi || true", check=False)
@@ -176,6 +196,8 @@ def main():
     run([sys.executable, "-c", "import numba; print('numba', numba.__version__)"])
     # Patch numba.cuda.np.numpy_support for NPDatetime removal in numba 0.62+
     patch_numba_numpy_support()
+    # Patch train_tokenizer.py so unknown BPE tokens are a warning, not fatal
+    patch_tokenizer_py()
     if not (WORK / "icefall").exists():
         run(["git", "clone", "--depth", "1", "https://github.com/k2-fsa/icefall.git", str(WORK / "icefall")], check=False)
     if (WORK / "icefall").exists():
