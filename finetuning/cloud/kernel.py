@@ -61,6 +61,37 @@ def run(cmd, env=None, check=True, cwd=None, shell=None):
     return r
 
 
+def install_k2():
+    """Install the precompiled k2 wheel matching this kernel's torch+CUDA+CPython.
+
+    Bare `pip install k2 -f ...cuda.html` installed a stub wheel (k2-0.3.0,
+    no _k2 module) on Kaggle torch 2.11.0+cu130/cp313 -- training then died
+    at `import k2`. Select the exact wheel from the k2 index instead and
+    verify `import _k2` before any training starts.
+    """
+    import re
+    import requests
+    import torch
+    cp = f"cp{sys.version_info.major}{sys.version_info.minor}"
+    tmaj_min = ".".join(torch.__version__.split("+")[0].split(".")[:2])
+    cuda_ver = torch.version.cuda or ""
+    print(f"k2 wheel search: {cp} torch{tmaj_min} cuda{cuda_ver} (torch={torch.__version__})")
+    html = requests.get("https://k2-fsa.github.io/k2/cuda.html", timeout=120).text
+    links = [l for l in re.findall(r'href="([^"]+\.whl)"', html)
+             if cp in l and f"torch{tmaj_min}" in l]
+    exact = [l for l in links if f"+cuda{cuda_ver}." in l]
+    pool = sorted(exact or links, reverse=True)
+    if not pool:
+        raise SystemExit(f"no precompiled k2 wheel for {cp}/torch{tmaj_min}/cuda{cuda_ver}; "
+                         f"see https://k2-fsa.github.io/k2/installation/pre-compiled-cuda-wheels-linux")
+    url = pool[0]
+    print(f"k2 wheel: {url}")
+    run([sys.executable, "-m", "pip", "install", "--force-reinstall", "-q", url])
+    import _k2  # noqa: F401
+    import k2  # noqa: F401
+    print("k2 + _k2 import OK")
+
+
 def find_prepared():
     for root in (Path("/kaggle/input"), WORK):
         if not root.exists():
@@ -112,11 +143,7 @@ def main():
         run(["git", "clone", "--depth", "1", "https://github.com/k2-fsa/icefall.git", str(WORK / "icefall")], check=False)
     if (WORK / "icefall").exists():
         run([sys.executable, "-m", "pip", "install", "-q", "-e", str(WORK / "icefall"), "--no-deps"], check=False)
-    run([sys.executable, "-c", "import k2"], check=False)
-    r = run([sys.executable, "-c", "import k2; print('k2 OK')"], check=False)
-    if "k2 OK" not in (r.stdout or ""):
-        print("k2 not importable yet -- attempting wheel install matching installed torch:")
-        run([sys.executable, "-m", "pip", "install", "k2", "-f", "https://k2-fsa.github.io/k2/cuda.html"], check=False)
+    install_k2()
 
     # Strip literal "<unk>" tokens from YODAS captions so SentencePiece doesn't
     # parse them as unk_id=0 during train_tokenizer.py's zero-unknown check.
