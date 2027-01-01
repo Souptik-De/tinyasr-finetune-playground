@@ -101,29 +101,27 @@ def find_prepared():
     raise SystemExit("prepared data not found under /kaggle/input (attach the bn_latn dataset)")
 
 
-def patch_train_py():
-    """Patch numba.cuda.types.NPDatetime into upstream train.py.
+def patch_numba_numpy_support():
+    """Patch numba.cuda.np.numpy_support so it doesn't crash on numba 0.62+.
 
-    numba 0.62+ removed NPDatetime from numba.cuda.types, but icefall's TDT
-    module still imports it (observed v15). Restore it at the top of train.py
-    so the patch applies before any numba.cuda import in the training
-    subprocess.
+    numba 0.62+ removed NPDatetime from numba.cuda.types, but
+    numba.cuda.np.numpy_support.py references it at module import time
+    (observed v15/v16). Patch it to use getattr with a fallback so the import
+    succeeds regardless of numba version.
     """
-    train_py = UPSTREAM / "train" / "zapformer_v10" / "train.py"
-    if not train_py.exists():
-        return
-    content = train_py.read_text(encoding="utf-8")
-    if "NPDatetime" in content:
-        return
-    patch = (
-        "import numba\n"
-        "import numba.cuda.types as _cuda_types\n"
-        "if not hasattr(_cuda_types, \"NPDatetime\"):\n"
-        "    _cuda_types.NPDatetime = numba.types.Datetime\n"
-        "\n"
-    )
-    train_py.write_text(patch + content, encoding="utf-8")
-    print("patched train.py with numba NPDatetime shim")
+    import glob
+    candidates = glob.glob("/usr/local/lib/python*/dist-packages/numba_cuda/numba/cuda/np/numpy_support.py")
+    candidates += glob.glob("/usr/lib/python*/dist-packages/numba_cuda/numba/cuda/np/numpy_support.py")
+    for path in candidates:
+        path = Path(path)
+        content = path.read_text(encoding="utf-8")
+        if 'getattr(types, "NPDatetime"' in content:
+            continue  # already patched
+        content = content.replace(
+            'types.NPDatetime: "M8",',
+            'getattr(types, "NPDatetime", types.int64): "M8",')
+        path.write_text(content, encoding="utf-8")
+        print(f"patched {path} for numba NPDatetime compatibility")
 
 
 def main():
@@ -161,7 +159,6 @@ def main():
              f" snapshot_download(repo_id='TelegramMessenger/TinyASR', repo_type='model', "
              f"local_dir='{UPSTREAM}', allow_patterns=['train/*','checkpoints/float32/bn/*','checkpoints/manifest.json','models/silero_vad.onnx.gz'])"])
     train_dir = UPSTREAM / "train"
-    patch_train_py()
 
     print("=== install training deps (best effort for k2) ===")
     run([sys.executable, "-m", "pip", "install", "-q", "-r", str(train_dir / "requirements.txt"),
@@ -177,6 +174,8 @@ def main():
     # to >=0.62 which supports CUDA 13.
     run([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "numba>=0.62"], check=False)
     run([sys.executable, "-c", "import numba; print('numba', numba.__version__)"])
+    # Patch numba.cuda.np.numpy_support for NPDatetime removal in numba 0.62+
+    patch_numba_numpy_support()
     if not (WORK / "icefall").exists():
         run(["git", "clone", "--depth", "1", "https://github.com/k2-fsa/icefall.git", str(WORK / "icefall")], check=False)
     if (WORK / "icefall").exists():
@@ -196,7 +195,7 @@ def main():
          " sys.path.insert(0, '/kaggle/working/upstream/train/support/tdt');"
          " import train; print('trainer imports OK')"])
 
-    # Strip literal " icrosoft" tokens from YODAS captions so SentencePiece doesn't
+    # Strip literal "icrosoft" tokens from YODAS captions so SentencePiece doesn't
     # parse them as unk_id=0 during train_tokenizer.py's zero-unknown check.
     clean_prep = WORK / "prepared_clean"
     clean_prep.mkdir(parents=True, exist_ok=True)
@@ -205,7 +204,7 @@ def main():
     for fn in ("transcripts_train.txt", "train.jsonl", "valid.jsonl", "test.jsonl"):
         src = prepared / fn
         if src.exists():
-            txt = src.read_text(encoding="utf-8").replace(" icrosoft", "")
+            txt = src.read_text(encoding="utf-8").replace("icrosoft", "")
             (clean_prep / fn).write_text(txt, encoding="utf-8")
 
     print("=== tokenizer + recipe (size %s) ===" % TOK_SIZE)
