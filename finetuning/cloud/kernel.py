@@ -216,7 +216,8 @@ def run_preflight(train_dir: Path) -> None:
         "assert lhotse.__version__.startswith('1.'), f'Expected lhotse 1.x, got {lhotse.__version__}'; "
         "print('torch', torch.__version__, 'cap', torch.cuda.get_device_capability(0), "
         "'bf16_hw', torch.cuda.is_bf16_supported()); "
-        "print('lhotse', lhotse.__version__, 'numba', numba.__version__, 'k2', k2.__version__)"
+        "print('lhotse', lhotse.__version__, 'numba', numba.__version__, "
+        "'k2', getattr(k2, '__version__', getattr(k2, '__dev_version__', 'ok')))"
     ])
     # 2. Prove numba.cuda can actually JIT-compile and launch a kernel on this CUDA version
     run([
