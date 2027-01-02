@@ -115,14 +115,12 @@ def patch_numba_numpy_support():
     for path in candidates:
         path = Path(path)
         content = path.read_text(encoding="utf-8")
-        if 'getattr(types, "NPDatetime"' in content:
+        if 'types.NPDatetime: "M8",' not in content:
             continue  # already patched
         content = content.replace(
-            'types.NPDatetime: "M8",',
-            'getattr(types, "NPDatetime", types.int64): "M8",')
+            'types.NPDatetime: "M8",', '')
         content = content.replace(
-            'types.NPTimedelta: "m8",',
-            'getattr(types, "NPTimedelta", types.timedelta): "m8",')
+            'types.NPTimedelta: "m8",', '')
         path.write_text(content, encoding="utf-8")
         print(f"patched {path} for numba NPDatetime compatibility")
 
