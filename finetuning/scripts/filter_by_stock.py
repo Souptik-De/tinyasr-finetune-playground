@@ -60,7 +60,7 @@ def main():
                 hyp, _details, _stats = tinyapp.transcribe(
                     str(audio), a.lang, a.beam, "", 1.5, False, a.threads)
             except Exception as e:  # noqa: BLE001
-                hyp = f""
+                hyp = ""
                 print(f"{r['id']}: transcribe failed ({e}); treating as drop", file=sys.stderr)
             score = cer(r["text"], hyp)
             if score <= a.max_cer and hyp and hyp != "(No speech recognized)":

@@ -27,7 +27,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from apply_lexicon import convert_text  # noqa: E402
 from build_lexicon import llm_convert_words, provider_setup  # noqa: E402
-from filter_by_stock import cer  # noqa: E402
 from tracks import entry_ok, normalize_punct  # noqa: E402
 
 
