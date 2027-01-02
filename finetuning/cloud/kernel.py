@@ -222,17 +222,18 @@ def run_preflight(train_dir: Path) -> None:
     # 2. Prove numba.cuda can actually JIT-compile and launch a kernel on this CUDA version
     run([
         sys.executable, "-c",
-        "import numpy as np; from numba import cuda; "
+        "import numpy as np\n"
+        "from numba import cuda\n"
         "@cuda.jit\n"
         "def add1(a):\n"
         "    i = cuda.grid(1)\n"
         "    if i < a.size:\n"
         "        a[i] += 1\n"
-        "x = cuda.to_device(np.zeros(8, dtype=np.float32)); "
-        "add1[1, 8](x); "
-        "res = x.copy_to_host(); "
-        "assert float(res.sum()) == 8.0, f'bad kernel result: {res}'; "
-        "print('numba.cuda JIT kernel smoke test OK')"
+        "x = cuda.to_device(np.zeros(8, dtype=np.float32))\n"
+        "add1[1, 8](x)\n"
+        "res = x.copy_to_host()\n"
+        "assert float(res.sum()) == 8.0, f'bad kernel result: {res}'\n"
+        "print('numba.cuda JIT kernel smoke test OK')\n"
     ])
     # 3. Verify trainer and exporter modules import cleanly
     run([
